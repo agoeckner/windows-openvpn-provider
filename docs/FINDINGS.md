@@ -1,0 +1,95 @@
+# Phase 0 findings: IVpnPlugIn platform spike
+
+Measured on Windows 11 build 26300 (x64) with the spike in [`spike/`](../spike). The spike is an instrumented `IVpnPlugIn` that speaks a toy protocol to a throwaway test server, which is kept outside the repo. Each item below says what was tested and what was observed. "Verified" means it was exercised end to end on this machine.
+
+Spike options are `key=value` lines in the profile's custom configuration (see `parse_options` in [`spike/plugin/plugin.cpp`](../spike/plugin/plugin.cpp)). [`spike/Register-Spike.ps1`](../spike/Register-Spike.ps1) builds the spike, registers it loose and recreates the test profile.
+
+## Summary
+
+| # | Question | Result |
+|---|----------|--------|
+| a | Provider is listed and `Connect` fires | **Verified.** Loose-registered package with a hidden app-container host and an in-proc task DLL. No UI app needed. |
+| b | Pre-Start I/O on the associated socket | **Verified, UDP and TCP.** TCP handoff loses no bytes (3/3 runs). |
+| c | Append/Flush from a worker thread | **Verified.** 1 ms RTT, same as the synchronous path. 18 µs/packet worker cost. |
+| d | Idle suspension | The host is **throttled, not suspended**: timer gaps up to about 14 s when truly idle (1.5–4 s with some traffic). Opting out of power throttling doesn't help. `GetKeepAlivePayload` was never called. |
+| e | `RequestCredentialsAsync` from the background host | **Verified.** Settings shows the system credential prompt, and the plug-in receives the username and password. With `rasdial name user pass` the credentials arrive with no prompt; with plain `rasdial name` none are returned. |
+| f | How long `Connect` may block | **About 95 s**, after which the host process is **killed** and `Connect` is retried. |
+| g | `/1` pair + exclusion routes under `SplitTunneling=true` | **Verified**, but **not adopted**: the profile's `SplitTunneling` flag is authoritative (see g). |
+| h | openvpn3 builds and runs in the app container | **Verified (x64).** Static openvpn3 + OpenSSL 3.6.5 DLL, `eval_config` runs inside the host. ARM64 not built (no ARM64 MSVC libraries installed). |
+
+## Details
+
+### b. Pre-Start handshake on the associated socket
+
+- **UDP:** register `DatagramSocket.MessageReceived`, then `AddAndAssociateTransport`, then `ConnectAsync`. After that, `OutputStream` writes and `MessageReceived` reads both work before `Start`. A hello/config exchange took about 40 ms.
+- **TCP:** `StreamSocket` with `AddAndAssociateTransport` + `ConnectAsync`. `OutputStream` writes and exact-length `InputStream.ReadAsync` reads work before `Start`. The server sent 200 framed messages immediately after the config frame. All of them reached `Decapsulate` after `Start`, starting at sequence 0, in order, with no gaps, in 3 of 3 runs. The rule that makes this safe: **never leave a read outstanding when calling `Start`.** Read one complete frame at a time and stop once the configuration has arrived.
+- `Decapsulate` hands TCP data over as **arbitrary chunks**: 207 frames arrived in 8 calls. Reassembly is required.
+- **UDP handoff window:** when `MessageReceived` is left registered, it still receives a couple of datagrams around `Start` and then nothing more, because the platform owns the socket. Datagrams that arrive between the last pre-Start read and `Start` land either in the handler or in `Decapsulate`. **Keep the handler until `Start` returns and feed whatever it receives to the protocol engine.**
+- **Pitfall: a TCP transport to the machine's own address fails `Start` with `0x8007273D` (WSAEOPNOTSUPP).** This happens with every association API (`AddAndAssociateTransport`, `AssociateTransport`) and every start API (`Start`, `StartWithMainTransport`, `StartExistingTransports`). It also happens with no pre-Start I/O at all. The same plug-in against a server in WSL (`172.19.x.x`) works. UDP to the machine's own address works. **TCP tests need a server that is not on the local host**, for example in a WSL distro rather than a Docker-Desktop port on the LAN IP.
+- `Decapsulate` starts being called **during** `Start`, before it returns, and from **more than one thread**. For UDP, two threads were observed calling `Decapsulate` concurrently. Plug-in state touched by `Decapsulate` must be thread-safe. Posting to a single engine thread solves this.
+- `Encapsulate` is also called before `Start` returns.
+
+### c. Asynchronous output: `Append*PacketBuffer` + `Flush*` from a worker thread
+
+- From a worker thread outside any callback: `GetVpnSendPacketBuffer` / `GetVpnReceivePacketBuffer` → fill → `AppendVpnSendPacketBuffer` / `AppendVpnReceivePacketBuffer` → `FlushVpnSendPacketBuffers` / `FlushVpnReceivePacketBuffers`. This gives a 1 ms ping RTT to the toy server, identical to the synchronous output-list path.
+- **The platform's outgoing packet buffer must go back to it.** In async mode, after copying a packet out of the `packets` list in `Encapsulate`, **re-append the same buffer to `packets`**. This returns it to the pool; 50,143 packets were processed with no re-delivery. If the buffer is simply dropped, the pool runs dry after about 7,200 packets. `Encapsulate` is then never called again and the tunnel is dead.
+- **Flush periodically.** Appending thousands of send buffers before one flush exhausts the send pool: `GetVpnSendPacketBuffer` throws `std::bad_alloc` (E_OUTOFMEMORY). Flushing every 64 appends, and flushing then retrying once on exhaustion, fixed it. A 50k-packet burst caused no retries.
+- **Bound the queue.** A 50k × 1200-byte burst in 0.8 s overran an unbounded queue. With a 4096-job cap, about 2k packets were dropped and the tunnel stayed healthy (ping 1 ms immediately afterwards).
+- Worker cost is **18 µs per packet**, mostly `GetVpnSendPacketBuffer` (the WireGuard report measured 16 µs). That is about 55k packets/s on one worker thread.
+- A self-inflicted bug worth remembering: two threads waiting on one condition variable with `notify_one()` made the worker miss wake-ups. This looked like 0.3–4 s platform latency. Give each waiter its own condition variable.
+
+### d. Idle behaviour
+
+- A 1 s `wait_for` timer in the host ran with gaps of 1.5–4 s while the tunnel carried little traffic. That looks like power throttling of a background process, not suspension. The process kept running between callbacks: worker threads woke promptly on notify, and periodic frames from the server were processed.
+- **`GetKeepAlivePayload` was not called once in more than 5 minutes.** Don't rely on it as a wake-up or keepalive source; the protocol's own timers must send keepalives.
+- **Truly idle** (server silent, only OS background chatter, 5 min): 1 s timer gaps reached **14 s**. Only 130 of about 300 ticks fired, averaging about 4.4 s apart. The tunnel worked immediately afterwards (1 ms ping, no loss).
+- Calling `SetProcessInformation(ProcessPowerThrottling)` with EXECUTION_SPEED and IGNORE_TIMER_RESOLUTION set to "not throttled" succeeded, but **did not change the gaps** (maximum still 14 s). The delays come from the platform's scheduling of the background host, not EcoQoS.
+- Consequence: protocol timers can fire up to about 14 s late while idle. openvpn3's client ping (`ping 10`) may slip to about 24 s, which is still well within typical `ping-restart 60/120` / `keepalive 10 120`. Configurations with a server `ping-restart` below about 30 s are at risk. Document this and log a warning when a server pushes one.
+
+### e. Credentials
+
+- `channel.RequestCredentialsAsync(VpnCredentialType::UsernamePassword)` is called inside `Connect`. The result's `PasskeyCredential()` gives the credentials: call `RetrievePassword()` first, then read `UserName()` / `Password()`.
+- **Connect from Settings:** the system credential dialog appears even though the plug-in runs in the hidden app-container host. `Connect` blocks while the user types (7.2 s here), then continues. Verified with a real user.
+- **`rasdial <profile> <user> <password>`:** the credentials are returned immediately with no UI. This is useful for scripted tests of username/password auth.
+- **`rasdial <profile>` with no credentials:** returns within about 25 ms with no credential object and no prompt. Treat that as "no credentials". Fail with `SetErrorMessage` and don't retry.
+- Not measured: whether time spent in the prompt counts toward the roughly 95 s `Connect` limit. A user who leaves the dialog open for a long time could hit it. Run the protocol deadline **after** credentials are obtained, and test a long-open prompt in Phase 4.
+
+### f. `Connect` duration
+
+- Blocking `Connect` for 45 s before `Start` works (`Start` returned at 45.3 s).
+- Blocking for 120 s does not: at about **95 s** rasdial reports error 628 and **the host process is terminated** (a new PID handles the next attempt). The platform then **retries `Connect` by itself about every 95 s**, even after rasdial has given up. This continued until the profile was disconnected and the stuck host killed.
+- Budget: the whole handshake, including any credential prompt, must finish well within about 90 s. Use an internal timeout (for example 60 s) and fail cleanly with `SetErrorMessage`, so the host is never killed.
+
+### g. Routing for `redirect-gateway`
+
+- Profile `SplitTunneling=true`. Routes: inclusion `0.0.0.0/1` + `128.0.0.0/1`, exclusion `<server>/32`.
+- Results:
+  - `Find-NetRoute 1.1.1.1` → VPN interface.
+  - Server → physical interface (the exclusion becomes a `/32` route on that interface).
+  - LAN gateway → Wi-Fi (the on-link /24 is more specific).
+- The tunnel kept working throughout. The physical `0.0.0.0/0` route stays in place but loses to the `/1` pair.
+- **Decision (after review): this mechanism is *not* used.** The Windows profile's `SplitTunneling` flag is authoritative, not the server's `redirect-gateway`. The plug-in never turns `redirect-gateway` into routes:
+  - `SplitTunneling=false` (force tunnel): Windows routes everything into the VPN itself. The WireGuard project verified that it keeps the endpoint's own traffic outside. The plug-in still passes pushed routes and excludes.
+  - `SplitTunneling=true`: only the server's pushed routes (`route` / `route-ipv6`) go into the tunnel. A pushed `redirect-gateway` is ignored, logged, and reported to the app ("server requested full tunnel; profile is split").
+  - The plug-in doesn't need to read the flag (`VpnChannelConfiguration` doesn't expose it). Leaving out `/0` and the `/1` pairs is enough, because the platform enforces force tunnel itself.
+- The `/1` result is kept here as a measurement. If a per-profile "let the server decide" mode is ever wanted, this is how it would work.
+
+### h. openvpn3 in the plug-in DLL
+
+- vcpkg manifest with a custom triplet (`x64-windows-static-ovpn`: static CRT, static libraries, `OPENSSL_NO_AUTOLOAD_CONFIG`). openvpn3's own `deps/vcpkg-ports` overlay is required for its patched asio. Dependencies: `asio fmt lz4 openssl tap-windows6`.
+- Build requirements:
+  - `ovpncli.cpp` + `openvpn/crypto/data_epoch.cpp` are compiled into the DLL, with `OPENVPN_EXTERNAL_TUN_FACTORY` and `OPENVPN_EXTERNAL_TRANSPORT_FACTORY` defined, plus the usual openvpn3 defines (`ASIO_STANDALONE USE_ASIO HAVE_LZ4 USE_OPENSSL ASIO_DISABLE_LOCAL_SOCKETS`).
+  - **Don't define `UNICODE`** for openvpn3 translation units. Its Windows code calls the ANSI Win32 APIs.
+  - **`tap-windows.h` is still needed** even though no TAP code is used, because `openvpn/transport/dco.hpp` includes the Windows tun headers unconditionally.
+  - Use the logging include order from `test/ovpncli/cli.cpp` (`OPENVPN_LOG_GLOBAL` + `logbasesimple.hpp` before `ovpncli.cpp`).
+- Result: an 11.5 MB DLL whose imports are only system DLLs. `OpenVPNClientHelper::eval_config` runs inside the app container in about 1 ms and parses a sample profile.
+- openvpn3 commit used: `bf2607317d0f45658a51781e8d8ee21abe85f1ba`.
+
+## Consequences for the design
+
+1. The threaded design holds: openvpn3 runs its own `io_context` on a worker thread and writes output with Append + Flush. Platform callbacks copy data, return buffers, and post into the engine.
+2. `Encapsulate` must re-append each consumed buffer to `packets`. The transport/tun writers must flush every N appends and handle pool exhaustion.
+3. Pre-Start: UDP keeps `MessageReceived` until `Start` returns and forwards everything to the engine. TCP reads exactly one frame at a time and stops issuing reads once the engine starts tun setup.
+4. Internal `Connect` deadline of about 60 s, below the platform's about 95 s kill.
+5. No dependence on `GetKeepAlivePayload`. openvpn3's own ping timers carry keepalives; their jitter under throttling is a few seconds.
+6. Test servers: TCP tests must use a non-local server (WSL). A Docker-Desktop port on the host's own IP works for UDP only.
