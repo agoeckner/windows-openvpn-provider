@@ -93,3 +93,25 @@ Spike options are `key=value` lines in the profile's custom configuration (see `
 4. Internal `Connect` deadline of about 60 s, below the platform's about 95 s kill.
 5. No dependence on `GetKeepAlivePayload`. openvpn3's own ping timers carry keepalives; their jitter under throttling is a few seconds.
 6. Test servers: TCP tests must use a non-local server (WSL). A Docker-Desktop port on the host's own IP works for UDP only.
+
+---
+
+# Phase 1 findings: openvpn3 core with external tun/transport
+
+`src/core/` (`ovpn_core`) wraps `ClientAPI::OpenVPNClient`. External tun and transport factories forward through a `ChannelPort` interface. [`tests/core_harness.cpp`](../tests/core_harness.cpp) drives it over plain Winsock against an OpenVPN 2.6.23 server (Docker, outside the repo). It checks the tunnel with crafted ICMP echo requests.
+
+| Scenario | Result |
+|----------|--------|
+| UDP, certificate + tls-crypt | Connects in about 20 ms. Pings to the server's tunnel IP and to a pushed route answer in about 1 ms. |
+| TCP, certificate + tls-crypt | Connects in about 60 ms. About 0.8 ms RTT. |
+| UDP, certificate + username/password | Connects. Wrong password → `AUTH_FAILED` (fatal) within 40 ms. No credentials → fails before connecting with a clear message. |
+| Server `reneg-sec 90`, 200 s, UDP and TCP | 200/200 pings, 2 renegotiations each, no reconnects, no key errors on the server. |
+
+What came out of it:
+
+- **Logging:** with `OPENVPN_EXTERNAL_TUN_FACTORY`, `ovpncli.hpp` includes headers that use the log macros before `ovpncli.cpp` sets up its thread log, so compilation fails. Use openvpn3's `LogBase` mechanism (`#include <openvpn/log/logbase.hpp>` before `ovpncli.cpp`), with a thread-local `Log::Context` installed on the engine thread.
+- **Pushed settings:** `TunProp::configure_builder` into a `TunBuilderCapture` gives everything `VpnChannel.Start` needs (addresses, routes, redirect-gateway flag, DNS servers, domains, MTU). openvpn3 reports `dhcp-option DOMAIN` as a split-DNS domain of the DNS server. The pushed `tun-mtu` is 1500, so the plug-in must clamp to 1400.
+- **TCP framing:** don't feed arbitrary chunks into openvpn3's `PacketStream`. It expects frame-prepared buffers and fails with `buffer_full` on large control packets that span chunks. That surfaced during a renegotiation. Use a plain 2-byte-length reassembler, then deliver each packet in a buffer prepared with `Frame::READ_LINK_TCP`.
+- **Client-side `reneg-sec` doesn't make openvpn3 renegotiate.** Test renegotiation from the server instead.
+- **Key switch-over delay:** after a renegotiation, an openvpn3 client keeps transmitting on the old key for `become-primary = min(hand-window, reneg-sec/2)`, which is 60 s with defaults. With a server `reneg-sec` below about 60 s, the server retires the old key first, and data is dropped as "TLS keys are out of sync". openvpn3's own reference CLI (`BUILD_OVPNCLI_REF=ON`, built-in transport) behaves the same way, so this is core behaviour, not the plug-in. Test servers should use `reneg-sec` of at least 90. Real servers default to 3600.
+- **Reference CLI:** `ovpncli_ref` (openvpn3's `test/ovpncli/cli.cpp` with a null tun) is useful for telling core behaviour apart from integration bugs.
