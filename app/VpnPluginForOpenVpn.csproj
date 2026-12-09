@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.22000.0</TargetPlatformMinVersion>
+    <RootNamespace>OvpnApp</RootNamespace>
+    <AssemblyName>VpnPluginForOpenVpn</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64;ARM64</Platforms>
+    <Platform Condition="'$(Platform)' == '' or '$(Platform)' == 'AnyCPU'">x64</Platform>
+    <!-- RID from Platform, or the ARM64 build fails with NETSDK1032 (WireGuard report). -->
+    <RuntimeIdentifier Condition="'$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(Platform)' != 'ARM64'">win-x64</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>MSIX</WindowsPackageType>
+    <SelfContained>true</SelfContained>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks> <!-- LibraryImport source generator -->
+    <!-- Sign after packaging with signtool (tools\Build-Msix.ps1): the packaging task can't use a
+         password-protected PFX (APPX0105). -->
+    <AppxPackageSigningEnabled>false</AppxPackageSigningEnabled>
+    <AppxBundle>Never</AppxBundle>
+    <GenerateAppInstallerFile>false</GenerateAppInstallerFile>
+    <NativePreset Condition="'$(Platform)' == 'ARM64'">arm64</NativePreset>
+    <NativePreset Condition="'$(Platform)' != 'ARM64'">x64</NativePreset>
+    <NativeOut>$(MSBuildThisFileDirectory)..\out\build\$(NativePreset)\</NativeOut>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Component packages, not the Microsoft.WindowsAppSDK metapackage (~25 MB smaller). -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+    <PackageReference Include="Microsoft.Management.Infrastructure" Version="3.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\*.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Native plug-in outputs: static items (adding them from a target duplicates them, NETSDK1152). -->
+    <Content Include="$(NativeOut)ovpn_plugin.dll" Link="ovpn_plugin.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(NativeOut)ovpn-plugin-host.exe" Link="ovpn-plugin-host.exe" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="NativeBuild" BeforeTargets="AssignTargetPaths" Condition="'$(SkipNativeBuild)' != 'true'">
+    <Exec Command="&quot;$(MSBuildThisFileDirectory)..\tools\vsdev.cmd&quot; cmake --build --preset $(NativePreset)"
+          WorkingDirectory="$(MSBuildThisFileDirectory).." />
+  </Target>
+</Project>

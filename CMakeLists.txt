@@ -35,7 +35,7 @@ target_include_directories(ovpn_common PUBLIC src/common)
 
 # ---- ovpn_plugin.dll: IVpnPlugIn + background task (C++/WinRT), hosted by ovpn-plugin-host.exe ----
 add_library(ovpn_plugin SHARED
-    src/plugin/plugin.cpp src/plugin/background.cpp src/plugin/diag.cpp src/plugin/exports.def)
+    src/plugin/plugin.cpp src/plugin/background.cpp src/plugin/diag.cpp src/plugin/exports.cpp src/plugin/exports.def)
 target_link_libraries(ovpn_plugin PRIVATE ovpn_core ovpn_common windowsapp ws2_32)
 
 # ---- ovpn-plugin-host.exe: hidden app-container host that runs CoreApplication ----

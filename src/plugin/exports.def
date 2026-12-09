@@ -1,2 +1,5 @@
 EXPORTS
     DllGetActivationFactory PRIVATE
+    ovpn_check_config
+    ovpn_wrap_config
+    ovpn_extract_config
