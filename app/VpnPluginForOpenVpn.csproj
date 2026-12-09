@@ -46,7 +46,13 @@
   </ItemGroup>
 
   <Target Name="NativeBuild" BeforeTargets="AssignTargetPaths" Condition="'$(SkipNativeBuild)' != 'true'">
+    <!-- Configure once per preset (a fresh clone or CI), then build incrementally. -->
+    <Exec Command="&quot;$(MSBuildThisFileDirectory)..\tools\vsdev.cmd&quot; cmake --preset $(NativePreset)"
+          Condition="!Exists('$(NativeOut)build.ninja')"
+          EnvironmentVariables="OVPN_ARCH=$(NativePreset)"
+          WorkingDirectory="$(MSBuildThisFileDirectory).." />
     <Exec Command="&quot;$(MSBuildThisFileDirectory)..\tools\vsdev.cmd&quot; cmake --build --preset $(NativePreset)"
+          EnvironmentVariables="OVPN_ARCH=$(NativePreset)"
           WorkingDirectory="$(MSBuildThisFileDirectory).." />
   </Target>
 </Project>

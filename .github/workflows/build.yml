@@ -1,0 +1,92 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  # openvpn3 is built from a sibling checkout (CMakeLists.txt OPENVPN3_DIR). Keep in step with
+  # the commit recorded in docs/FINDINGS.md.
+  OPENVPN3_REPO: OpenVPN/openvpn3
+  OPENVPN3_REF: bf2607317d0f45658a51781e8d8ee21abe85f1ba
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  build:
+    # tools\vsdev.cmd needs Visual Studio 2026 (18.x) with the C++ x64 and ARM64 tools.
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [x64, ARM64]
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: provider
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: provider
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.OPENVPN3_REPO }}
+          ref: ${{ env.OPENVPN3_REF }}
+          path: openvpn3
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Check Visual Studio 2026
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version '[18.0,19.0)' -products * -property installationPath
+          if (-not $vs) { throw 'This runner image has no Visual Studio 2026 (18.x).' }
+          "Visual Studio: $vs"
+
+      # vcpkg binary cache: keyed on everything that changes the built ports.
+      - name: vcpkg cache directory
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'vcpkg-cache'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          "VCPKG_DEFAULT_BINARY_CACHE=$dir" >> $env:GITHUB_ENV
+          "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-${{ matrix.platform }}-${{ env.OPENVPN3_REF }}-${{ hashFiles('provider/vcpkg.json', 'provider/cmake/triplets/*.cmake') }}
+          restore-keys: vcpkg-${{ matrix.platform }}-
+
+      - name: Native build and unit tests
+        if: matrix.platform == 'x64'
+        run: |
+          cmd /c "tools\vsdev.cmd cmake --preset x64"
+          if ($LASTEXITCODE) { throw 'configure failed' }
+          cmd /c "tools\vsdev.cmd cmake --build --preset x64"
+          if ($LASTEXITCODE) { throw 'build failed' }
+          & out\build\x64\unit_tests.exe
+          if ($LASTEXITCODE) { throw 'unit tests failed' }
+
+      # Signs when the repository has a certificate (secrets OVPN_CERT_PFX_BASE64 and
+      # OVPN_CERT_PASSWORD; the subject must equal the manifest Publisher). Otherwise unsigned.
+      - name: Package
+        env:
+          OVPN_CERT_PFX_BASE64: ${{ secrets.OVPN_CERT_PFX_BASE64 }}
+          OVPN_CERT_PASSWORD: ${{ secrets.OVPN_CERT_PASSWORD }}
+        run: |
+          if ($env:OVPN_CERT_PFX_BASE64) {
+            $pfx = Join-Path $env:RUNNER_TEMP 'sign.pfx'
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:OVPN_CERT_PFX_BASE64))
+            try { tools\Build-Msix.ps1 -Platform ${{ matrix.platform }} -CertPath $pfx }
+            finally { Remove-Item $pfx -ErrorAction SilentlyContinue }
+          } else {
+            tools\Build-Msix.ps1 -Platform ${{ matrix.platform }} -NoSign
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msix-${{ matrix.platform }}
+          path: provider/out/msix/${{ matrix.platform }}/**/*.msix
+          if-no-files-found: error
