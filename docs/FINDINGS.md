@@ -149,3 +149,24 @@ What came out of it:
 - **TCP `FAST RECONNECT` heuristic:** wait 2 s before associating the socket. That covers a typical server restart. Longer outages leave the VPN disconnected, as with the platform's own behaviour.
 - When a newer `Connect` replaces one still in progress, the older one exits quietly, without `SetErrorMessage` or a status write.
 - UDP server restarts take until `ping-restart` to detect, because the test server doesn't send `explicit-exit-notify`. Real deployments that send it trigger a `RESTART` immediately.
+
+---
+
+# Phase 5 findings: the management app
+
+`app/` is a WinUI 3 (.NET 10, self-contained) app. It owns the package manifest (the full-trust app plus the hidden plug-in host) and builds the native code through CMake. [`tools/Register-Dev.ps1`](../tools/Register-Dev.ps1) builds it and registers the output loose. [`tools/uia/Test-App.ps1`](../tools/uia/Test-App.ps1) runs 26 UI Automation checks; all pass:
+
+- connect and disconnect from the app;
+- split-tunnel edits saved through CIM;
+- rename (blocked while connected, Disconnect still allowed with unsaved edits);
+- invalid configurations rejected;
+- a Settings-created profile with no configuration detected and fixed;
+- import through the file picker;
+- delete with confirmation.
+
+- **Profiles:** CIM `PS_VpnConnection` (`NewByThirdParty` / `SetByThirdParty` / `Get` / `Remove`) through `Microsoft.Management.Infrastructure` 3.0.0, as in the WireGuard project. `Get` returns the stored `CustomConfiguration`, including the platform-injected `<ConnectionDetails>`. The app reads it back with the plug-in's own parser (`ovpn_extract_config`).
+- **One validator:** the app P/Invokes `ovpn_check_config` / `ovpn_wrap_config` / `ovpn_extract_config` from `ovpn_plugin.dll`, which run openvpn3's `eval_config` and the same envelope code. `LibraryImport` needs `AllowUnsafeBlocks`.
+- **WinUI `TextBox` returns `\r` line breaks** for text set with `\n`. Normalize before comparing or storing, or every profile looks edited.
+- **Loose registration** needs `Assets\*.png` copied to the output (`CopyToOutputDirectory`). The build recipe alone isn't enough.
+- **The file picker on build 26300 doesn't expose the filename box to UI Automation.** The Win32 `Edit` with control id 1148 is still there: `WM_SETTEXT` plus `WM_COMMAND IDOK` drives it (`Complete-OpenDialog` in `tools/uia/Uia.psm1`).
+- **Throughput** through the plug-in (iperf3, test server in Docker on the same machine): UDP 340 Mbit/s up / 216 down, TCP 300 / 323.

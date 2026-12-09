@@ -4,7 +4,7 @@
          xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
          IgnorableNamespaces="uap uap10 rescap">
-  <Identity Name="OvpnPlugin.Dev" Publisher="CN=OvpnPluginDev" Version="0.0.1.0" ProcessorArchitecture="x64" />
+  <Identity Name="OvpnPlugin.Dev" Publisher="CN=OvpnPluginDev" Version="0.1.0.0" />
   <Properties>
     <DisplayName>VPN Plugin for OpenVPN (dev)</DisplayName>
     <PublisherDisplayName>Dev</PublisherDisplayName>
@@ -14,9 +14,16 @@
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
   </Dependencies>
   <Resources>
-    <Resource Language="en-us" />
+    <Resource Language="x-generate" />
   </Resources>
   <Applications>
+    <!-- The management app (full trust, WinUI 3). -->
+    <Application Id="App" Executable="$targetnametoken$.exe" EntryPoint="$targetentrypoint$">
+      <uap:VisualElements DisplayName="VPN Plugin for OpenVPN" Description="Manage OpenVPN profiles for the Windows VPN client"
+                          BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png" />
+    </Application>
+    <!-- The VPN plug-in host: app container, hidden, runs CoreApplication (see docs/FINDINGS.md). -->
     <Application Id="Plugin" Executable="ovpn-plugin-host.exe" EntryPoint="OvpnPlugin.Host"
                  uap10:TrustLevel="appContainer" uap10:RuntimeBehavior="windowsApp">
       <uap:VisualElements DisplayName="VPN Plugin for OpenVPN" Description="OpenVPN plug-in host"
@@ -34,6 +41,7 @@
   <Capabilities>
     <Capability Name="internetClientServer" />
     <Capability Name="privateNetworkClientServer" />
+    <rescap:Capability Name="runFullTrust" />
     <rescap:Capability Name="networkingVpnProvider" />
   </Capabilities>
   <Extensions>
