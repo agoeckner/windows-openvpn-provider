@@ -148,6 +148,10 @@ class Session
     // Thread-safe; idempotent. Does not join (the destructor does).
     void stop();
 
+    // Ends the session with a reason (reported by wait_connected / end_reason). Thread-safe;
+    // may be called from ChannelPort callbacks on the engine thread.
+    void abort(const std::string &reason);
+
     struct Impl;
 
   private:

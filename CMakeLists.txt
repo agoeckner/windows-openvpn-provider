@@ -29,6 +29,26 @@ target_link_libraries(ovpn_core
     PRIVATE asio::asio fmt::fmt lz4::lz4 OpenSSL::SSL OpenSSL::Crypto
     PUBLIC iphlpapi ws2_32 crypt32 bcrypt rpcrt4 winmm)
 
+# ---- ovpn_common: WinRT-free helpers shared by the plug-in and the app exports ----
+add_library(ovpn_common STATIC src/common/config_xml.cpp)
+target_include_directories(ovpn_common PUBLIC src/common)
+
+# ---- ovpn_plugin.dll: IVpnPlugIn + background task (C++/WinRT), hosted by ovpn-plugin-host.exe ----
+add_library(ovpn_plugin SHARED
+    src/plugin/plugin.cpp src/plugin/background.cpp src/plugin/diag.cpp src/plugin/exports.def)
+target_link_libraries(ovpn_plugin PRIVATE ovpn_core ovpn_common windowsapp ws2_32)
+
+# ---- ovpn-plugin-host.exe: hidden app-container host that runs CoreApplication ----
+add_executable(ovpn-plugin-host WIN32 src/host/main.cpp)
+target_link_libraries(ovpn-plugin-host PRIVATE windowsapp)
+
+# ---- unit tests ----
+find_package(Catch2 3 CONFIG REQUIRED)
+add_executable(unit_tests tests/unit_tests.cpp)
+target_link_libraries(unit_tests PRIVATE ovpn_common Catch2::Catch2WithMain)
+enable_testing()
+add_test(NAME unit_tests COMMAND unit_tests)
+
 # ---- core_harness: drives ovpn_core over Winsock against a real server ----
 add_executable(core_harness tests/core_harness.cpp)
 target_link_libraries(core_harness PRIVATE ovpn_core)

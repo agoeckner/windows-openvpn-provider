@@ -23,6 +23,29 @@ namespace ovpn {
 using namespace openvpn;
 
 namespace {
+
+// The port is host code (WinRT in the plug-in) and may throw types that aren't std::exception,
+// such as winrt::hresult_error. Nothing may unwind through openvpn3 or out of the engine
+// thread (that would std::terminate the host), so every boundary catches (...) and uses this.
+std::string current_exception_text()
+{
+    try
+    {
+        throw;
+    }
+    catch (const std::exception &ex)
+    {
+        return ex.what();
+    }
+    catch (...)
+    {
+        return "non-standard exception from the host";
+    }
+}
+
+} // namespace
+
+namespace {
 class WrtTransport;
 class WrtTun;
 class SessionClient;
@@ -122,7 +145,15 @@ class WrtTransport : public TransportClient
 
     void transport_start() override
     {
-        server_addr_ = IP::Addr::from_string(s_.port.server_address());
+        try
+        {
+            server_addr_ = IP::Addr::from_string(s_.port.server_address());
+        }
+        catch (...)
+        {
+            parent_->transport_error(openvpn::Error::TRANSPORT_ERROR, "no server address: " + current_exception_text());
+            return;
+        }
         s_.transport = this;
         s_.attach_ioc(io_);
         parent_->transport_wait();
@@ -255,9 +286,9 @@ class WrtTransport : public TransportClient
             s_.after_output();
             return true;
         }
-        catch (const std::exception &e)
+        catch (...)
         {
-            s_.log(std::string("send to server failed: ") + e.what());
+            s_.log(std::string("send to server failed: ") + current_exception_text());
             return false;
         }
     }
@@ -361,10 +392,10 @@ class WrtTun : public TunClient
             s_.tun = this;
             parent_.tun_connected();
         }
-        catch (const std::exception &e)
+        catch (...)
         {
             stop();
-            parent_.tun_error(openvpn::Error::TUN_SETUP_FAILED, e.what());
+            parent_.tun_error(openvpn::Error::TUN_SETUP_FAILED, current_exception_text());
         }
     }
 
@@ -395,9 +426,9 @@ class WrtTun : public TunClient
             s_.after_output();
             return true;
         }
-        catch (const std::exception &e)
+        catch (...)
         {
-            s_.log(std::string("inject failed: ") + e.what());
+            s_.log(std::string("inject failed: ") + current_exception_text());
             return false;
         }
     }
@@ -572,9 +603,9 @@ void Session::Impl::run()
     {
         port.engine_thread_init();
     }
-    catch (const std::exception &e)
+    catch (...)
     {
-        log(std::string("engine thread init failed: ") + e.what());
+        log(std::string("engine thread init failed: ") + current_exception_text());
     }
 
     SessionLog session_log(*this);
@@ -615,9 +646,9 @@ void Session::Impl::run()
                 reason = !st.message.empty() ? st.message : st.status;
         }
     }
-    catch (const std::exception &e)
+    catch (...)
     {
-        reason = e.what();
+        reason = current_exception_text();
     }
     finish(reason);
 }
@@ -712,9 +743,9 @@ void Session::Impl::drain()
                     tun->deliver(it.data);
             }
         }
-        catch (const std::exception &e)
+        catch (...)
         {
-            log(std::string("input processing error: ") + e.what());
+            log(std::string("input processing error: ") + current_exception_text());
         }
         if (it.done)
             it.done->set_value();
@@ -724,9 +755,9 @@ void Session::Impl::drain()
     {
         port.flush();
     }
-    catch (const std::exception &e)
+    catch (...)
     {
-        log(std::string("flush failed: ") + e.what());
+        log(std::string("flush failed: ") + current_exception_text());
     }
     if (stop_requested)
         client->stop();
@@ -832,6 +863,18 @@ std::string Session::core_counters() const
     return r;
 }
 
+void Session::abort(const std::string &reason)
+{
+    {
+        std::lock_guard lk(impl_->m);
+        if (impl_->fatal_reason.empty())
+            impl_->fatal_reason = reason;
+        impl_->cv.notify_all();
+    }
+    impl_->log("session aborted: " + reason);
+    stop();
+}
+
 void Session::stop()
 {
     impl_->stop_requested = true;
@@ -871,10 +914,10 @@ ProfileInfo evaluate_profile(const std::string &ovpn)
         r.userlocked_username = ev.userlockedUsername;
         r.profile_name = ev.profileName;
     }
-    catch (const std::exception &e)
+    catch (...)
     {
         r.ok = false;
-        r.error = e.what();
+        r.error = current_exception_text();
     }
     return r;
 }
