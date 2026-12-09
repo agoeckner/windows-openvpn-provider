@@ -54,6 +54,7 @@ constexpr uint32_t kMaxMtu = 1400; // the platform clamps the interface MTU to 1
 constexpr uint32_t kFrameOverhead = 100;
 constexpr uint32_t kMaxFrame = 1499; // must stay below the platform's 1500 limit
 constexpr auto kConnectDeadline = std::chrono::seconds(60);
+constexpr auto kTcpReconnectDelay = std::chrono::seconds(2);
 
 // A user-facing failure raised inside Connect.
 struct ConnectFailure
@@ -551,6 +552,7 @@ struct VpnPlugin : implements<VpnPlugin, IVpnPlugIn>
         const auto t0 = std::chrono::steady_clock::now();
         std::shared_ptr<Connection> conn;
         bool installed = false;
+        bool platform_reconnect = false;
         try
         {
             // Idempotent: the platform retries Connect in bursts; replace any leftover session.
@@ -562,6 +564,7 @@ struct VpnPlugin : implements<VpnPlugin, IVpnPlugIn>
 
             const auto cfg = channel.Configuration();
             const std::string custom = narrow(cfg.CustomField().c_str());
+            platform_reconnect = custom.find("RECONNECT</ConnectionType>") != std::string::npos;
             if (const auto p = custom.find("<ConnectionDetails>"); p != std::string::npos)
                 diag::log("platform: " + custom.substr(p, custom.find("</ConnectionDetails>", p) + 20 - p));
             const auto ex = config::extract(custom);
@@ -598,6 +601,13 @@ struct VpnPlugin : implements<VpnPlugin, IVpnPlugIn>
             // AddAndAssociateTransport both fail before Start (E_INVALIDARG), so a broken TCP
             // stream can't be retried inside Connect (FINDINGS, Phase 2). openvpn3 retries UDP
             // by itself over the same socket.
+            if (platform_reconnect && info.proto == Proto::Tcp)
+            {
+                // The platform reconnects ~0.5 s after the stream breaks, often before a
+                // restarting server accepts again, and it doesn't retry a failed reconnect.
+                diag::log("platform reconnect over TCP: waiting " + std::to_string(kTcpReconnectDelay.count()) + " s first");
+                std::this_thread::sleep_for(kTcpReconnectDelay);
+            }
             conn = std::make_shared<Connection>(channel, info.proto == Proto::Tcp);
             conn->session = std::make_unique<Session>(*conn, sc);
             conn->open(hosts.GetAt(0), info.remote_port);
