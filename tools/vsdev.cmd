@@ -1,12 +1,12 @@
 @echo off
-rem Runs a command inside a VS 2022 x64 developer environment.
-rem VS 2026 on the dev machine ships an MSVC without x64 libraries, so pin VS 2022 (17.x).
+rem Runs a command inside a VS 2026 (18.x) x64 developer environment.
+rem The vcpkg triplets pin the same toolset (v145) so ports and project share one STL.
 setlocal
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 set "VSINSTALL="
-for /f "usebackq delims=" %%i in (`"%VSWHERE%" -version [17.0^,18.0^) -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALL=%%i"
+for /f "usebackq delims=" %%i in (`"%VSWHERE%" -version [18.0^,19.0^) -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALL=%%i"
 if not defined VSINSTALL (
-  echo VS 2022 with the C++ x64 tools was not found. 1>&2
+  echo VS 2026 with the C++ x64 tools was not found. 1>&2
   exit /b 1
 )
 set "VSCMD_SKIP_SENDTELEMETRY=1"
