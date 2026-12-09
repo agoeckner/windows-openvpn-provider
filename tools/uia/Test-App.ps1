@@ -7,6 +7,8 @@
 #>
 param([Parameter(Mandatory)][string]$OvpnFile)
 $ErrorActionPreference = 'Stop'
+# The file picker rejects forward slashes and relative paths.
+$OvpnFile = (Resolve-Path $OvpnFile).ProviderPath
 Import-Module (Join-Path $PSScriptRoot 'Uia.psm1') -Force
 $script:fails = 0
 function Check([string]$what, [bool]$ok, [string]$detail = '') {
