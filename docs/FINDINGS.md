@@ -115,3 +115,37 @@ What came out of it:
 - **Client-side `reneg-sec` doesn't make openvpn3 renegotiate.** Test renegotiation from the server instead.
 - **Key switch-over delay:** after a renegotiation, an openvpn3 client keeps transmitting on the old key for `become-primary = min(hand-window, reneg-sec/2)`, which is 60 s with defaults. With a server `reneg-sec` below about 60 s, the server retires the old key first, and data is dropped as "TLS keys are out of sync". openvpn3's own reference CLI (`BUILD_OVPNCLI_REF=ON`, built-in transport) behaves the same way, so this is core behaviour, not the plug-in. Test servers should use `reneg-sec` of at least 90. Real servers default to 3600.
 - **Reference CLI:** `ovpncli_ref` (openvpn3's `test/ovpncli/cli.cpp` with a null tun) is useful for telling core behaviour apart from integration bugs.
+
+---
+
+# Phase 2 findings: the plug-in in the VPN platform
+
+`src/plugin/` (`ovpn_plugin.dll`, `IVpnPlugIn` + `ChannelPort` over `VpnChannel`), `src/host/` (hidden app-container host), `package/AppxManifest.xml`. Registered loose with [`tools/Register-Dev.ps1`](../tools/Register-Dev.ps1), which also creates profiles from `.ovpn` files. Verified against the OpenVPN 2.6.23 test server:
+
+| Scenario | Result |
+|----------|--------|
+| UDP, split tunnel | Connects in about 0.3 s. Server tunnel IP and pushed route reachable (<1 ms). Pushed `dhcp-option DNS` + `DOMAIN` become an NRPT rule for `.test.internal`. Internet stays on the physical interface. |
+| TCP, split tunnel | Connects in about 0.3 s. Pre-Start frame reader and handoff work. |
+| Force tunnel (`SplitTunneling=false`) | Everything routes into the VPN, the server endpoint stays outside, and pushed routes work. The plug-in adds no catch-all routes. |
+| Username/password | `rasdial <profile> <user> <pass>` connects. A wrong password gives "The server rejected the username or password." |
+| Profile with `<OpenVPN/>` (as created in Settings) | Fails with "This VPN profile has no OpenVPN configuration yet…" |
+| 3× disconnect/connect | Clean. |
+| 50k × 1200-byte UDP flood into the tunnel | No errors. The queue cap drops the excess. Tunnel healthy afterwards (1 ms ping). |
+| Server restart, UDP | openvpn3 notices at `ping-restart` (about 62 s with this server), reconnects over the same socket, gets identical settings, and the channel stays up. |
+| Server restart, TCP | The platform calls `Connect` itself (`FAST RECONNECT`). With a 2 s delay it reconnects in about 2.1 s. |
+
+What came out of it:
+
+- **`VpnChannel.Start` failed with E_OUTOFMEMORY** ("bad allocation") at first. What changed between failing and working:
+  - null instead of an empty IPv6 address list;
+  - route lists set only when non-empty;
+  - an empty (not null) proxy list in `VpnNamespaceInfo`;
+  - `maxFrameSize` 1499 instead of 1500.
+  
+  Not bisected; all four are kept.
+- **Crash: a WinRT exception through openvpn3.** A pre-Start socket write threw `winrt::hresult_error`, which isn't a `std::exception`. It escaped openvpn3's handlers and the engine thread, so `std::terminate` ran (0xc0000409). Windows restarted the host, which hid it. Fix: every `ChannelPort` method rethrows WinRT errors as `std::runtime_error`, and the core catches `(...)` at every call into the port.
+- **The platform's `ConnectionDetails`:** a user connect is `ConnectionType=NO CONNECTION, Attempts=0`. A reconnect after the TCP stream breaks is `FAST RECONNECT, Attempts=1`, about 0.5 s after the reset. If that `Connect` fails, the platform calls `Disconnect` and does **not** retry, with or without `SetErrorMessage`.
+- **Only one transport per `Connect`.** Before `Start`, both `ReplaceAndAssociateTransport` (with a null or a shared context object) and a second `AddAndAssociateTransport` fail. The latter succeeds, but `Start` then returns `E_INVALIDARG`. So a TCP connection that breaks before `Start` can't be retried inside `Connect`. The plug-in aborts at once (the reader sees the close, or openvpn3 reports `RECONNECTING`) instead of letting openvpn3 retry over a dead stream until the deadline.
+- **TCP `FAST RECONNECT` heuristic:** wait 2 s before associating the socket. That covers a typical server restart. Longer outages leave the VPN disconnected, as with the platform's own behaviour.
+- When a newer `Connect` replaces one still in progress, the older one exits quietly, without `SetErrorMessage` or a status write.
+- UDP server restarts take until `ping-restart` to detect, because the test server doesn't send `explicit-exit-notify`. Real deployments that send it trigger a `RESTART` immediately.
