@@ -584,10 +584,17 @@ struct VpnPlugin : implements<VpnPlugin, IVpnPlugIn>
             if (info.needs_credentials)
             {
                 diag::log("requesting username and password");
+                const auto asked = std::chrono::steady_clock::now();
                 auto creds = channel.RequestCredentialsAsync(VpnCredentialType::UsernamePassword).get();
                 auto pc = creds ? creds.PasskeyCredential() : nullptr;
                 if (!pc)
-                    throw ConnectFailure{"This VPN needs a username and password."};
+                {
+                    // The platform gives up after 5 minutes but leaves the dialog on screen
+                    // (docs/FINDINGS.md, Phase 4); what is typed into it afterwards is lost.
+                    if (std::chrono::steady_clock::now() - asked > std::chrono::minutes(4))
+                        throw ConnectFailure{"The username and password prompt timed out. Close it and connect again."};
+                    throw ConnectFailure{"No username and password were entered."};
+                }
                 pc.RetrievePassword();
                 sc.username = narrow(pc.UserName().c_str());
                 sc.password = narrow(pc.Password().c_str());

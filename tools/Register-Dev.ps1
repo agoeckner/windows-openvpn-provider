@@ -22,16 +22,21 @@ $layout = Join-Path $root "app\bin\x64\$Configuration\net10.0-windows10.0.26100.
 $pkgName = 'OvpnPlugin.Dev'
 
 if (-not $ProfileOnly) {
+    # Stop this package's processes first: the build overwrites files they hold open.
+    # Only this plug-in's own profiles are disconnected; other VPNs are left alone.
+    $existing = Get-AppxPackage -Name $pkgName
+    if ($existing) {
+        Get-VpnConnection | Where-Object {
+            $_.ConnectionStatus -eq 'Connected' -and $_.PlugInApplicationID -eq $existing.PackageFamilyName
+        } | ForEach-Object { rasdial $_.Name /disconnect | Out-Null }
+        Get-Process ovpn-plugin-host, VpnPluginForOpenVpn -ErrorAction SilentlyContinue | Stop-Process -Force
+        Start-Sleep -Milliseconds 500
+    }
     if (-not $NoBuild) {
         & dotnet build "$root\app\VpnPluginForOpenVpn.csproj" -c $Configuration -p:Platform=x64 | Out-Host
         if ($LASTEXITCODE) { throw 'build failed' }
     }
-    $existing = Get-AppxPackage -Name $pkgName
-    if ($existing) {
-        Get-VpnConnection | Where-Object { $_.ConnectionStatus -eq 'Connected' } | ForEach-Object { rasdial $_.Name /disconnect | Out-Null }
-        Get-Process ovpn-plugin-host, VpnPluginForOpenVpn -ErrorAction SilentlyContinue | Stop-Process -Force
-        Remove-AppxPackage $existing.PackageFullName
-    }
+    if ($existing) { Remove-AppxPackage $existing.PackageFullName }
     Add-AppxPackage -Register "$layout\AppxManifest.xml"
     $pkg = Get-AppxPackage -Name $pkgName
     Write-Host "Registered $($pkg.PackageFullName)"

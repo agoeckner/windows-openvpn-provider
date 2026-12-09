@@ -152,6 +152,18 @@ What came out of it:
 
 ---
 
+# Phase 4 findings: username and password
+
+Tested with the real plug-in and the test server's `auth-user-pass-verify` user.
+
+- **The prompt works from the background host.** `RequestCredentialsAsync(UsernamePassword)` shows the Windows credential dialog; with the right password the tunnel was up in 6.6 s, prompt time included.
+- **Time spent in the prompt does not count toward the roughly 95 s `Connect` limit.** A prompt left open for 5 minutes did not get the host killed. The plug-in's own 60 s protocol deadline starts only after credentials arrive.
+- **The platform gives up after exactly 5 minutes:** `RequestCredentialsAsync` returns null, **but the dialog stays on screen.** Credentials typed into it afterwards go nowhere. The plug-in reports "The username and password prompt timed out. Close it and connect again." (a quick null, e.g. Cancel, reports "No username and password were entered.").
+- A wrong password ends with openvpn3's `AUTH_FAILED` (`retryOnAuthFailed = false`), shown as "The server rejected the username or password."
+- openvpn3 keeps the credentials (and any server `auth-token`) for renegotiation; no second prompt appears at `reneg-sec`.
+
+---
+
 # Phase 5 findings: the management app
 
 `app/` is a WinUI 3 (.NET 10, self-contained) app. It owns the package manifest (the full-trust app plus the hidden plug-in host) and builds the native code through CMake. [`tools/Register-Dev.ps1`](../tools/Register-Dev.ps1) builds it and registers the output loose. [`tools/uia/Test-App.ps1`](../tools/uia/Test-App.ps1) runs 26 UI Automation checks; all pass:
