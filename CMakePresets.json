@@ -2,19 +2,37 @@
   "version": 6,
   "configurePresets": [
     {
-      "name": "x64",
-      "displayName": "x64 RelWithDebInfo (run inside tools\\vsdev.cmd)",
+      "name": "base",
+      "hidden": true,
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/out/build/x64",
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "VCPKG_TARGET_TRIPLET": "x64-windows-static-ovpn",
         "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets",
         "VCPKG_OVERLAY_PORTS": "${sourceDir}/../openvpn3/deps/vcpkg-ports",
         "VCPKG_INSTALLED_DIR": "${sourceDir}/out/vcpkg_installed"
       }
+    },
+    {
+      "name": "x64",
+      "inherits": "base",
+      "displayName": "x64 RelWithDebInfo (run inside tools\\vsdev.cmd)",
+      "binaryDir": "${sourceDir}/out/build/x64",
+      "cacheVariables": { "VCPKG_TARGET_TRIPLET": "x64-windows-static-ovpn" }
+    },
+    {
+      "name": "arm64",
+      "inherits": "base",
+      "displayName": "ARM64 RelWithDebInfo (run inside tools\\vsdev.cmd with OVPN_ARCH=arm64)",
+      "binaryDir": "${sourceDir}/out/build/arm64",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "arm64-windows-static-ovpn",
+        "VCPKG_HOST_TRIPLET": "x64-windows"
+      }
     }
   ],
-  "buildPresets": [{ "name": "x64", "configurePreset": "x64" }]
+  "buildPresets": [
+    { "name": "x64", "configurePreset": "x64" },
+    { "name": "arm64", "configurePreset": "arm64" }
+  ]
 }
