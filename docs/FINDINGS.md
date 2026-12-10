@@ -161,6 +161,7 @@ Tested with the real plug-in and the test server's `auth-user-pass-verify` user.
 - **The platform gives up after exactly 5 minutes:** `RequestCredentialsAsync` returns null, **but the dialog stays on screen.** Credentials typed into it afterwards go nowhere. The plug-in reports "The username and password prompt timed out. Close it and connect again." (a quick null, e.g. Cancel, reports "No username and password were entered.").
 - A wrong password ends with openvpn3's `AUTH_FAILED` (`retryOnAuthFailed = false`), shown as "The server rejected the username or password."
 - openvpn3 keeps the credentials (and any server `auth-token`) for renegotiation; no second prompt appears at `reneg-sec`.
+- **Username/password-only profiles** (no `cert`/`key`, server with `verify-client-cert none`) fail in openvpn3 with "missing External PKI alias": it treats a missing cert or key as External PKI unless the profile says `setenv CLIENT_CERT 0`. OpenVPN 2 connects without a client certificate instead. The plug-in does the same by setting `disableClientCert` when the profile has neither and uses `auth-user-pass`, and the validator rejects `pkcs12`, `cryptoapicert`, External PKI and half-present cert/key with a clear reason.
 
 ---
 
