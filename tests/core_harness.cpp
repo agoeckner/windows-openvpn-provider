@@ -29,6 +29,7 @@ using Clock = std::chrono::steady_clock;
 const auto t0 = Clock::now();
 std::mutex out_m;
 bool quiet = false;
+bool trace = false;
 
 void say(const std::string &s, bool always = true)
 {
@@ -113,6 +114,8 @@ class WinsockPort : public ovpn::ChannelPort
                 break;
         }
         sent_frames++;
+        if (trace)
+            say("sent " + std::to_string(len) + " bytes, opcode " + std::to_string(data[tcp_ ? 2 : 0] >> 3));
     }
 
     void inject_packet(const uint8_t *p, size_t len) override
@@ -214,10 +217,10 @@ int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        std::fprintf(stderr, "usage: core_harness <profile.ovpn> [--user U --pass P] [--seconds N] [--ping IP]... [--quiet]\n");
+        std::fprintf(stderr, "usage: core_harness <profile.ovpn> [--user U --pass P] [--seconds N] [--ping IP]... [--server ADDR] [--trace] [--quiet]\n");
         return 2;
     }
-    std::string profile_path = argv[1], user, pass;
+    std::string profile_path = argv[1], user, pass, server_override;
     int seconds = 10;
     std::vector<std::string> targets;
     for (int i = 2; i < argc; ++i)
@@ -229,6 +232,8 @@ int main(int argc, char **argv)
         else if (a == "--seconds") seconds = std::stoi(next());
         else if (a == "--ping") targets.push_back(next());
         else if (a == "--quiet") quiet = true;
+        else if (a == "--server") server_override = next(); // IPv4 or IPv6 literal/host instead of the profile's
+        else if (a == "--trace") trace = true;                // log every datagram's size
     }
 
     std::ifstream f(profile_path, std::ios::binary);
@@ -252,9 +257,10 @@ int main(int argc, char **argv)
     WSADATA wsa;
     WSAStartup(MAKEWORD(2, 2), &wsa);
     addrinfo hints{}, *res = nullptr;
-    hints.ai_family = AF_INET;
+    hints.ai_family = server_override.empty() ? AF_INET : AF_UNSPEC;
     hints.ai_socktype = tcp ? SOCK_STREAM : SOCK_DGRAM;
-    if (getaddrinfo(info.remote_host.c_str(), info.remote_port.c_str(), &hints, &res) != 0 || !res)
+    const std::string host = server_override.empty() ? info.remote_host : server_override;
+    if (getaddrinfo(host.c_str(), info.remote_port.c_str(), &hints, &res) != 0 || !res)
     {
         say("cannot resolve " + info.remote_host);
         return 1;
@@ -270,8 +276,8 @@ int main(int argc, char **argv)
         BOOL nodelay = TRUE;
         setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&nodelay), sizeof nodelay);
     }
-    char server_ip[INET_ADDRSTRLEN];
-    inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in *>(res->ai_addr)->sin_addr, server_ip, sizeof server_ip);
+    char server_ip[INET6_ADDRSTRLEN] = {};
+    getnameinfo(res->ai_addr, static_cast<socklen_t>(res->ai_addrlen), server_ip, sizeof server_ip, nullptr, 0, NI_NUMERICHOST);
     freeaddrinfo(res);
     say(std::string("socket connected to ") + server_ip + (tcp ? " (tcp)" : " (udp)"));
 
@@ -294,6 +300,8 @@ int main(int argc, char **argv)
                     say("socket closed/recv error: " + std::to_string(n <= 0 ? WSAGetLastError() : 0));
                 break;
             }
+            if (trace)
+                say("recv " + std::to_string(n) + " bytes, opcode " + std::to_string(buf[tcp ? 2 : 0] >> 3));
             session.on_server_bytes(buf.data(), n);
         }
     });
