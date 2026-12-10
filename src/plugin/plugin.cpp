@@ -205,6 +205,7 @@ class Connection : public ChannelPort, public std::enable_shared_from_this<Conne
                     auto reader = args.GetDataReader();
                     std::vector<uint8_t> v(reader.UnconsumedBufferLength());
                     reader.ReadBytes(v);
+                    self->trace_prestart("recv", v.data(), v.size());
                     self->session->on_server_bytes(v.data(), v.size());
                 });
             });
@@ -230,6 +231,7 @@ class Connection : public ChannelPort, public std::enable_shared_from_this<Conne
                     const uint32_t n = (frame[0] << 8) | frame[1];
                     auto body = self->read_exact(in, n);
                     frame.insert(frame.end(), body.begin(), body.end());
+                    self->trace_prestart("recv", frame.data(), frame.size());
                     self->session->on_server_bytes_sync(frame.data(), frame.size());
                 }
             }
@@ -284,6 +286,18 @@ class Connection : public ChannelPort, public std::enable_shared_from_this<Conne
         return tcp_;
     }
 
+    // The handshake before Start is a handful of datagrams: log each one's size and OpenVPN
+    // opcode, so a stalled handshake shows which side stopped (P_CONTROL_V1 = 4, P_ACK_V1 = 5,
+    // P_CONTROL_HARD_RESET_CLIENT_V2 = 7, _SERVER_V2 = 8).
+    void trace_prestart(const char *what, const uint8_t *data, size_t len)
+    {
+        if (started_)
+            return;
+        const size_t op = tcp_ ? 2 : 0;
+        diag::log(std::string("pre-start ") + what + " " + std::to_string(len) + " bytes, opcode " +
+                  (len > op ? std::to_string(data[op] >> 3) : std::string("?")));
+    }
+
     // ---- ChannelPort (engine thread) ----
 
     void engine_thread_init() override
@@ -313,7 +327,8 @@ class Connection : public ChannelPort, public std::enable_shared_from_this<Conne
                 std::memcpy(b.data(), data, len);
                 b.Length(static_cast<uint32_t>(len));
                 auto out = tcp_ ? tcp_socket_.OutputStream() : udp_socket_.OutputStream();
-                out.WriteAsync(b).get();
+                const uint32_t written = out.WriteAsync(b).get();
+                trace_prestart(written == len ? "sent" : "SHORT WRITE", data, len);
                 return;
             }
             auto pb = get_buffer(true);
