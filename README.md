@@ -2,6 +2,8 @@
 
 Connect to OpenVPN servers from Windows' built-in VPN client.
 
+This is my first "vibe-coded" program. Thankfully, it is not doing the actual VPN implementation. It is just gluing the official OpenVPN software to Windows. :)
+
 This package adds OpenVPN as a VPN provider in Windows. You add your `.ovpn` profile once. After that, the connection works like any other Windows VPN: it shows in **Settings → Network & internet → VPN** and in the network flyout on the taskbar. You can also connect with `rasdial`. It does not install a TAP or Wintun driver or a background service. The OpenVPN protocol runs in the [openvpn3](https://github.com/OpenVPN/openvpn3) client library, inside the Windows VPN platform's sandbox.
 
 ## What works
