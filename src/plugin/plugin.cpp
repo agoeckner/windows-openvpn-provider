@@ -28,6 +28,7 @@
 #include <winrt/Windows.Security.Credentials.h>
 #include <winrt/Windows.Storage.Streams.h>
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -482,7 +483,11 @@ class Connection : public ChannelPort, public std::enable_shared_from_this<Conne
                      "split tunneling setting instead.\n";
         }
 
-        // DNS: servers apply to the split domains if any were given, else to all names (".").
+        // DNS, as openvpn3's own Windows client does it (tun/win/client/tunsetup.hpp): pushed domains
+        // are split DNS, unless the server redirects the gateway for that address family, or
+        // pushed no domains; then the VPN's DNS servers answer all names ("."). Domain entries are
+        // kept alongside "." because the platform also uses them as the DNS suffix search list.
+        // DNS follows the server's redirect-gateway; routing still follows the profile's flag.
         VpnNamespaceAssignment ns;
         auto ns_list = single_threaded_vector<VpnNamespaceInfo>();
         if (!ts.dns_servers.empty())
@@ -493,16 +498,24 @@ class Connection : public ChannelPort, public std::enable_shared_from_this<Conne
                     v.Append(host(d));
                 return v;
             };
+            const bool dns4 = std::any_of(ts.dns_servers.begin(), ts.dns_servers.end(), [](const std::string &d) { return d.find(':') == std::string::npos; });
+            const bool dns6 = std::any_of(ts.dns_servers.begin(), ts.dns_servers.end(), [](const std::string &d) { return d.find(':') != std::string::npos; });
+            const bool all_names = ts.split_dns_domains.empty() || (ts.redirect_gateway_ipv4 && dns4) || (ts.redirect_gateway_ipv6 && dns6);
             std::vector<std::string> names;
+            if (all_names)
+                names.push_back(".");
             for (const auto &d : ts.split_dns_domains)
                 names.push_back("." + d);
             for (const auto &d : ts.search_domains)
                 if (std::find(names.begin(), names.end(), "." + d) == names.end())
                     names.push_back("." + d);
-            if (names.empty())
-                names.push_back(".");
+            std::string list;
             for (const auto &n : names)
+            {
                 ns_list.Append(VpnNamespaceInfo(widen(n), make_servers(), single_threaded_vector<HostName>()));
+                list += (list.empty() ? "" : " ") + n;
+            }
+            diag::log("DNS namespaces: " + list + (all_names ? " (all names through the VPN)" : " (split DNS)"));
         }
         ns.NamespaceList(ns_list);
 
