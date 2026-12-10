@@ -425,6 +425,18 @@ class Connection : public ChannelPort, public std::enable_shared_from_this<Conne
             v6.Append(host(ts.ipv6));
         if (v4.Size() == 0 && v6.Size() == 0)
             throw std::runtime_error("the server did not assign a tunnel address");
+        // No IPv6 in the tunnel: give the interface a private placeholder address anyway. With
+        // force tunnel, Windows then routes IPv6 into the VPN too, where Encapsulate drops it, so
+        // IPv6 can't bypass the tunnel (it otherwise does on dual-stack and NAT64 networks) and
+        // apps fall back to IPv4 through it. With split tunnel nothing changes: no IPv6 routes.
+        // A ULA source also makes Windows sort IPv4 destinations first (RFC 6724).
+        if (ts.ipv6.empty())
+        {
+            const std::string placeholder = ula_placeholder();
+            v6.Append(host(placeholder));
+            drop_ipv6_ = true;
+            diag::log("no IPv6 in the tunnel: placeholder " + placeholder + ", IPv6 from the OS is dropped");
+        }
 
         VpnRouteAssignment routes;
         auto inc4 = single_threaded_vector<VpnRoute>(), inc6 = single_threaded_vector<VpnRoute>();
@@ -438,6 +450,21 @@ class Connection : public ChannelPort, public std::enable_shared_from_this<Conne
             (r.ipv6 ? inc6 : inc4).Append(VpnRoute(host(r.address), static_cast<uint8_t>(r.prefix)));
         for (const auto &r : ts.exclude_routes)
             (r.ipv6 ? exc6 : exc4).Append(VpnRoute(host(r.address), static_cast<uint8_t>(r.prefix)));
+        // The pushed DNS servers must be reachable through the tunnel even when no pushed route
+        // covers them (common with redirect-gateway servers), or split DNS can't work.
+        for (const auto &d : ts.dns_servers)
+        {
+            const bool d6 = d.find(':') != std::string::npos;
+            if (d6 ? !ts.ipv6.empty() : !ts.ipv4.empty())
+                (d6 ? inc6 : inc4).Append(VpnRoute(host(d), static_cast<uint8_t>(d6 ? 128 : 32)));
+        }
+        // Keep the server itself outside the tunnel (it may be IPv6, e.g. NAT64, while the
+        // tunnel is IPv4 only).
+        if (!server_ip_.empty())
+        {
+            const bool s6 = server_ip_.find(':') != std::string::npos;
+            (s6 ? exc6 : exc4).Append(VpnRoute(host(server_ip_), static_cast<uint8_t>(s6 ? 128 : 32)));
+        }
         // Only set the lists that have entries.
         if (inc4.Size())
             routes.Ipv4InclusionRoutes(inc4);
@@ -498,6 +525,25 @@ class Connection : public ChannelPort, public std::enable_shared_from_this<Conne
         }
     }
 
+    // A random unique-local address (fdxx:xxxx:xxxx::1, RFC 4193) for the IPv6 placeholder.
+    static std::string ula_placeholder()
+    {
+        uint8_t r[5];
+        for (auto &x : r)
+            x = static_cast<uint8_t>(std::rand() ^ (GetTickCount64() >> 3));
+        char b[64];
+        std::snprintf(b, sizeof b, "fd%02x:%02x%02x:%02x%02x::1", r[0], r[1], r[2], r[3], r[4]);
+        return b;
+    }
+
+  public:
+    // Called from Encapsulate: false if the packet is to be dropped instead of sent.
+    bool accept_os_packet(const uint8_t *data, size_t len) const
+    {
+        return !(drop_ipv6_ && len > 0 && (data[0] >> 4) == 6);
+    }
+
+  private:
     HostName remote_address() const
     {
         return tcp_ ? tcp_socket_.Information().RemoteAddress() : udp_socket_.Information().RemoteAddress();
@@ -551,6 +597,7 @@ class Connection : public ChannelPort, public std::enable_shared_from_this<Conne
     std::atomic<bool> started_{false};
     std::atomic<bool> closing_{false};
     std::optional<TunSettings> active_;
+    std::atomic<bool> drop_ipv6_{false};
     int pending_send_ = 0; // engine thread only
     int pending_recv_ = 0;
 };
@@ -691,7 +738,8 @@ struct VpnPlugin : implements<VpnPlugin, IVpnPlugIn>
                 if (c && c->session)
                 {
                     auto b = p.Buffer();
-                    c->session->on_packet_from_os(b.data(), b.Length());
+                    if (c->accept_os_packet(b.data(), b.Length()))
+                        c->session->on_packet_from_os(b.data(), b.Length());
                 }
                 consumed.push_back(p);
             }
