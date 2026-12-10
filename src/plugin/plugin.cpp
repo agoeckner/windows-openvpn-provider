@@ -660,6 +660,11 @@ struct VpnPlugin : implements<VpnPlugin, IVpnPlugIn>
                 pc.RetrievePassword();
                 sc.username = narrow(pc.UserName().c_str());
                 sc.password = narrow(pc.Password().c_str());
+                // Never log the password itself.
+                diag::log("credentials received after " +
+                          std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - asked).count()) +
+                          " ms: username " + (sc.username.empty() ? std::string("empty") : "'" + sc.username + "'") + ", password " +
+                          std::to_string(sc.password.size()) + " chars, resource '" + narrow(pc.Resource().c_str()) + "'");
             }
 
             const auto hosts = cfg.ServerHostNameList();
