@@ -1,8 +1,8 @@
 # Phase 0 findings: IVpnPlugIn platform spike
 
-Measured on Windows 11 build 26300 (x64) with the spike in [`spike/`](../spike). The spike is an instrumented `IVpnPlugIn` that speaks a toy protocol to a throwaway test server, which is kept outside the repo. Each item below says what was tested and what was observed. "Verified" means it was exercised end to end on this machine.
+Measured on Windows 11 build 26300 (x64) with the spike, which has since been removed from the repo. Its code is in `spike/` at commit `87d55b8` (`git show 87d55b8:spike/...`). The spike is an instrumented `IVpnPlugIn` that speaks a toy protocol to a throwaway test server, which is kept outside the repo. Each item below says what was tested and what was observed. "Verified" means it was exercised end to end on this machine.
 
-Spike options are `key=value` lines in the profile's custom configuration (see `parse_options` in [`spike/plugin/plugin.cpp`](../spike/plugin/plugin.cpp)). [`spike/Register-Spike.ps1`](../spike/Register-Spike.ps1) builds the spike, registers it loose and recreates the test profile.
+Spike options are `key=value` lines in the profile's custom configuration (see `parse_options` in `spike/plugin/plugin.cpp`). `spike/Register-Spike.ps1` built the spike, registered it loose and recreated the test profile.
 
 ## Summary
 
