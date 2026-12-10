@@ -13,6 +13,7 @@
 #include <openvpn/tun/builder/capture.hpp>
 
 #include <atomic>
+#include <cctype>
 #include <condition_variable>
 #include <deque>
 #include <future>
@@ -41,6 +42,56 @@ std::string current_exception_text()
     {
         return "non-standard exception from the host";
     }
+}
+
+// True if the profile has the directive `name` as a line ("name ...") or an inline block (<name>).
+bool has_directive(const std::string &profile, const std::string &name)
+{
+    size_t pos = 0;
+    while (pos < profile.size())
+    {
+        size_t end = profile.find('\n', pos);
+        if (end == std::string::npos)
+            end = profile.size();
+        size_t b = profile.find_first_not_of(" \t", pos);
+        if (b < end)
+        {
+            const std::string line = profile.substr(b, end - b);
+            if (line.compare(0, name.size() + 2, "<" + name + ">") == 0)
+                return true;
+            if (line.compare(0, name.size(), name) == 0
+                && (line.size() == name.size() || std::isspace(static_cast<unsigned char>(line[name.size()]))))
+                return true;
+        }
+        pos = end + 1;
+    }
+    return false;
+}
+
+// openvpn3 treats a profile without both `cert` and `key` as External PKI (the key lives in a
+// store the app provides) unless it says `setenv CLIENT_CERT 0`. This plug-in has no key store.
+// OpenVPN 2 instead connects without a client certificate when the profile has neither and uses
+// auth-user-pass (servers with `verify-client-cert none`), so do the same.
+// Returns "" when the profile can be used (setting disable_client_cert when needed), else why not.
+std::string client_cert_policy(const std::string &profile, const ClientAPI::EvalConfig &ev, bool &disable_client_cert)
+{
+    disable_client_cert = false;
+    if (!ev.externalPki)
+        return "";
+    if (has_directive(profile, "pkcs12"))
+        return "PKCS#12 client certificates (pkcs12) aren't supported. Use inline <cert> and <key> blocks.";
+    if (has_directive(profile, "cryptoapicert"))
+        return "Certificates from the Windows certificate store (cryptoapicert) aren't supported. Use inline <cert> and <key> blocks.";
+    if (has_directive(profile, "management-external-key") || profile.find("EXTERNAL_PKI") != std::string::npos)
+        return "Profiles with an external private key aren't supported. Use inline <cert> and <key> blocks.";
+    const bool cert = has_directive(profile, "cert"), key = has_directive(profile, "key");
+    if (cert != key)
+        return cert ? "The profile has a client certificate (cert) but no private key (key)."
+                    : "The profile has a private key (key) but no client certificate (cert).";
+    if (ev.autologin)
+        return "The profile has no client certificate and no auth-user-pass, so it has no way to sign in.";
+    disable_client_cert = true; // username/password only
+    return "";
 }
 
 } // namespace
@@ -622,9 +673,21 @@ void Session::Impl::run()
         c.retryOnAuthFailed = false;
         c.tunPersist = false;
         c.dco = false;
-        const ClientAPI::EvalConfig ev = client->eval_config(c);
+        ClientAPI::EvalConfig ev = client->eval_config(c);
+        bool no_client_cert = false;
+        std::string cert_problem;
+        if (!ev.error)
+            cert_problem = client_cert_policy(cfg.profile, ev, no_client_cert);
+        if (no_client_cert)
+        {
+            log("profile has no client certificate: signing in with username and password only");
+            c.disableClientCert = true;
+            ev = client->eval_config(c); // eval_config stores the config used by connect()
+        }
         if (ev.error)
             reason = "Invalid profile: " + ev.message;
+        else if (!cert_problem.empty())
+            reason = cert_problem;
         else if (!ev.autologin)
         {
             if (cfg.username.empty())
@@ -907,6 +970,16 @@ ProfileInfo evaluate_profile(const std::string &ovpn)
         const ClientAPI::EvalConfig ev = helper.eval_config(c);
         r.ok = !ev.error;
         r.error = ev.message;
+        bool no_client_cert = false;
+        if (r.ok)
+        {
+            const std::string problem = client_cert_policy(ovpn, ev, no_client_cert);
+            if (!problem.empty())
+            {
+                r.ok = false;
+                r.error = problem;
+            }
+        }
         r.remote_host = ev.remoteHost;
         r.remote_port = ev.remotePort;
         r.proto = ev.remoteProto.find("tcp") != std::string::npos ? Proto::Tcp : Proto::Udp;

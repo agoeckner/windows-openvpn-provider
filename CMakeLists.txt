@@ -44,8 +44,8 @@ target_link_libraries(ovpn-plugin-host PRIVATE windowsapp)
 
 # ---- unit tests ----
 find_package(Catch2 3 CONFIG REQUIRED)
-add_executable(unit_tests tests/unit_tests.cpp)
-target_link_libraries(unit_tests PRIVATE ovpn_common Catch2::Catch2WithMain)
+add_executable(unit_tests tests/unit_tests.cpp tests/profile_tests.cpp)
+target_link_libraries(unit_tests PRIVATE ovpn_common ovpn_core Catch2::Catch2WithMain)
 enable_testing()
 add_test(NAME unit_tests COMMAND unit_tests)
 
