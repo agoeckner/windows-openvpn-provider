@@ -9,7 +9,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets",
-        "VCPKG_OVERLAY_PORTS": "${sourceDir}/../openvpn3/deps/vcpkg-ports",
+        "VCPKG_OVERLAY_PORTS": "${sourceDir}/external/openvpn3/deps/vcpkg-ports",
         "VCPKG_INSTALLED_DIR": "${sourceDir}/out/vcpkg_installed"
       }
     },

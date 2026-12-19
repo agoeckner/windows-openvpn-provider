@@ -83,7 +83,7 @@ Spike options are `key=value` lines in the profile's custom configuration (see `
   - **`tap-windows.h` is still needed** even though no TAP code is used, because `openvpn/transport/dco.hpp` includes the Windows tun headers unconditionally.
   - Use the logging include order from `test/ovpncli/cli.cpp` (`OPENVPN_LOG_GLOBAL` + `logbasesimple.hpp` before `ovpncli.cpp`).
 - Result: an 11.5 MB DLL whose imports are only system DLLs. `OpenVPNClientHelper::eval_config` runs inside the app container in about 1 ms and parses a sample profile.
-- openvpn3 commit used: `bf2607317d0f45658a51781e8d8ee21abe85f1ba`.
+- openvpn3 commit used for these findings: `bf2607317d0f45658a51781e8d8ee21abe85f1ba`. The build now pins openvpn3 as the `external/openvpn3` submodule, following tagged releases (first pin: `release/3.11.8`, which builds and passes the unit tests).
 
 ## Consequences for the design
 

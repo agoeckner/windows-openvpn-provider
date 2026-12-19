@@ -149,13 +149,13 @@ Uninstalling also removes the logs. To remove the certificate too, delete it fro
   - **vcpkg**;
   - for ARM64 builds, **MSVC ARM64 build tools**.
 - **.NET 10 SDK**.
-- **openvpn3**, cloned **next to** this repository and checked out at the pinned commit:
+- The source, including the **openvpn3** submodule (`external/openvpn3`, pinned to the commit this repository records):
 
   ```powershell
-  git clone https://github.com/agoeckner/windows-openvpn-provider.git
-  git clone https://github.com/OpenVPN/openvpn3.git
-  git -C openvpn3 checkout bf2607317d0f45658a51781e8d8ee21abe85f1ba
+  git clone --recursive https://github.com/agoeckner/windows-openvpn-provider.git
   ```
+
+  In an existing clone, or after pulling a change that moves the submodule, run `git submodule update --init`.
 
 The first build compiles OpenSSL and the other vcpkg dependencies. It takes several minutes.
 

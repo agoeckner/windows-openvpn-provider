@@ -8,8 +8,11 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_options(/EHsc /permissive- /utf-8 /bigobj /W3)
 add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
 
-# openvpn3 core (MPL-2.0). Phase 1 uses a sibling checkout; pinned in docs/FINDINGS.md.
-set(OPENVPN3_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../openvpn3" CACHE PATH "openvpn3 source tree")
+# openvpn3 core (MPL-2.0): git submodule at external/openvpn3, pinned by the submodule commit.
+set(OPENVPN3_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/openvpn3" CACHE PATH "openvpn3 source tree")
+if(NOT EXISTS "${OPENVPN3_DIR}/client/ovpncli.cpp")
+    message(FATAL_ERROR "openvpn3 not found in ${OPENVPN3_DIR}. Run: git submodule update --init")
+endif()
 
 find_package(asio CONFIG REQUIRED)
 find_package(fmt CONFIG REQUIRED)

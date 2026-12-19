@@ -1,0 +1,13 @@
+version: 2
+updates:
+  # openvpn3 (external/openvpn3). .gitmodules sets branch = released: upstream advances that
+  # branch only when it tags a release (release/X.Y.Z), so PRs come only for new releases.
+  # Each PR is built by CI on x64 and ARM64; check docs/FINDINGS.md section h for the openvpn3
+  # internals this project depends on.
+  - package-ecosystem: gitsubmodule
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: openvpn3
+

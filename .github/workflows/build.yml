@@ -6,10 +6,6 @@ on:
   workflow_dispatch:
 
 env:
-  # openvpn3 is built from a sibling checkout (CMakeLists.txt OPENVPN3_DIR). Keep in step with
-  # the commit recorded in docs/FINDINGS.md.
-  OPENVPN3_REPO: OpenVPN/openvpn3
-  OPENVPN3_REF: bf2607317d0f45658a51781e8d8ee21abe85f1ba
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: '1'
 
@@ -26,15 +22,11 @@ jobs:
         shell: pwsh
         working-directory: provider
     steps:
+      # openvpn3 is the external/openvpn3 submodule.
       - uses: actions/checkout@v4
         with:
           path: provider
-
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ env.OPENVPN3_REPO }}
-          ref: ${{ env.OPENVPN3_REF }}
-          path: openvpn3
+          submodules: true
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -46,9 +38,11 @@ jobs:
           if (-not $vs) { throw 'This runner image has no Visual Studio 2026 (18.x).' }
           "Visual Studio: $vs"
 
-      # vcpkg binary cache: keyed on everything that changes the built ports.
+      # vcpkg binary cache: keyed on everything that changes the built ports, including the
+      # openvpn3 commit (its deps/vcpkg-ports overlay).
       - name: vcpkg cache directory
         run: |
+          "OPENVPN3_REF=$(git rev-parse HEAD:external/openvpn3)" >> $env:GITHUB_ENV
           $dir = Join-Path $env:RUNNER_TEMP 'vcpkg-cache'
           New-Item -ItemType Directory -Force $dir | Out-Null
           "VCPKG_DEFAULT_BINARY_CACHE=$dir" >> $env:GITHUB_ENV

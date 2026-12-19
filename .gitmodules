@@ -1,0 +1,4 @@
+[submodule "external/openvpn3"]
+	path = external/openvpn3
+	url = https://github.com/OpenVPN/openvpn3.git
+	branch = released
