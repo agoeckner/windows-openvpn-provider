@@ -72,7 +72,7 @@ Spike options are `key=value` lines in the profile's custom configuration (see `
   - `SplitTunneling=false` (force tunnel): Windows routes everything into the VPN itself. The WireGuard project verified that it keeps the endpoint's own traffic outside. The plug-in still passes pushed routes and excludes.
   - `SplitTunneling=true`: only the server's pushed routes (`route` / `route-ipv6`) go into the tunnel. A pushed `redirect-gateway` is ignored, logged, and reported to the app ("server requested full tunnel; profile is split").
   - The plug-in doesn't need to read the flag (`VpnChannelConfiguration` doesn't expose it). Leaving out `/0` and the `/1` pairs is enough, because the platform enforces force tunnel itself.
-- The `/1` result is kept here as a measurement. If a per-profile "let the server decide" mode is ever wanted, this is how it would work.
+- **Update (2026-12-18): per-profile "Use server default" mode added**, using this mechanism. The envelope carries `<Routing>server</Routing>` (a child of the root, so it survives the platform's `<ConnectionDetails>` injection), the app stores the profile with `SplitTunneling=true`, and the plug-in turns a pushed `redirect-gateway` into the `/1` pairs (IPv6 `::/1` + `8000::/1` too, also when an IPv4-only tunnel uses the drop-IPv6 placeholder). Profiles without the element keep the flag-authoritative behaviour above. New profiles default to server mode; manual mode defaults to full tunnel.
 
 ### h. openvpn3 in the plug-in DLL
 

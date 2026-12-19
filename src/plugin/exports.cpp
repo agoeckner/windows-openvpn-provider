@@ -65,14 +65,15 @@ extern "C" int __stdcall ovpn_check_config(const wchar_t *profile, wchar_t *out,
     }
 }
 
-// Wraps .ovpn text into the CustomConfiguration envelope.
-extern "C" int __stdcall ovpn_wrap_config(const wchar_t *profile, wchar_t *out, int out_chars) noexcept
+// Wraps .ovpn text into the CustomConfiguration envelope. server_routing != 0: routing follows
+// the server's redirect-gateway instead of the profile's SplitTunneling flag.
+extern "C" int __stdcall ovpn_wrap_config(const wchar_t *profile, int server_routing, wchar_t *out, int out_chars) noexcept
 {
     try
     {
         if (!profile || !out || out_chars <= 0)
             return -1;
-        return copy_out(ovpn::diag::widen(ovpn::config::wrap(ovpn::diag::narrow(profile))), out, out_chars);
+        return copy_out(ovpn::diag::widen(ovpn::config::wrap(ovpn::diag::narrow(profile), server_routing != 0)), out, out_chars);
     }
     catch (...)
     {
@@ -81,13 +82,15 @@ extern "C" int __stdcall ovpn_wrap_config(const wchar_t *profile, wchar_t *out, 
 }
 
 // Extracts .ovpn text from a CustomConfiguration. On invalid input, out receives the reason.
-extern "C" int __stdcall ovpn_extract_config(const wchar_t *xml, wchar_t *out, int out_chars) noexcept
+// *server_routing receives 1 if routing follows the server's redirect-gateway, else 0.
+extern "C" int __stdcall ovpn_extract_config(const wchar_t *xml, int *server_routing, wchar_t *out, int out_chars) noexcept
 {
     try
     {
-        if (!xml || !out || out_chars <= 0)
+        if (!xml || !server_routing || !out || out_chars <= 0)
             return -1;
         const auto ex = ovpn::config::extract(ovpn::diag::narrow(xml));
+        *server_routing = ex.server_routing ? 1 : 0;
         switch (ex.state)
         {
         case ovpn::config::State::Ok:

@@ -64,3 +64,37 @@ TEST_CASE("invalid envelopes")
     CHECK(extract("<OpenVPN><![CDATA[x]]>").state == State::Invalid);
     CHECK(extract("<OpenVPN/><OpenVPN/>").state == State::Invalid);
 }
+
+TEST_CASE("routing mode round-trips")
+{
+    const std::string p = "client\nremote vpn.example.net 1194\n";
+    const auto plain = extract(wrap(p));
+    REQUIRE(plain.state == State::Ok);
+    CHECK_FALSE(plain.server_routing);
+    CHECK(plain.profile == p);
+
+    const std::string x = wrap(p, true);
+    CHECK(x.find("<Routing>server</Routing>") != std::string::npos);
+    const auto server = extract(x);
+    REQUIRE(server.state == State::Ok);
+    CHECK(server.server_routing);
+    CHECK(server.profile == p);
+}
+
+TEST_CASE("routing mode survives platform-injected ConnectionDetails")
+{
+    const auto e = extract("<OpenVPN><ConnectionDetails><ConnectionType>RECONNECT</ConnectionType></ConnectionDetails>"
+                           "<Routing>server</Routing><![CDATA[client\n]]></OpenVPN>");
+    REQUIRE(e.state == State::Ok);
+    CHECK(e.server_routing);
+    CHECK(e.profile == "client\n");
+}
+
+TEST_CASE("routing mode is read only from the root's own Routing element")
+{
+    CHECK_FALSE(extract("<OpenVPN><Routing>profile</Routing><![CDATA[x]]></OpenVPN>").server_routing);
+    CHECK_FALSE(extract("<OpenVPN><Other><Routing>server</Routing></Other><![CDATA[x]]></OpenVPN>").server_routing);
+    CHECK_FALSE(extract("<OpenVPN><![CDATA[<Routing>server</Routing>]]></OpenVPN>").server_routing);
+    CHECK(extract("<OpenVPN><Routing> server </Routing><![CDATA[x]]></OpenVPN>").server_routing);
+    CHECK(extract("<OpenVPN><Routing><![CDATA[server]]></Routing><![CDATA[x]]></OpenVPN>").server_routing);
+}

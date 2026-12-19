@@ -39,10 +39,13 @@ public sealed class ProfileItem : INotifyPropertyChanged
     public string SavedName { get; set; } = "";
     public string SavedText { get; set; } = "";
     public bool SavedSplit { get; set; } = true;
+    /// <summary>"Use server default": routing follows the server's redirect-gateway.</summary>
+    public bool SavedServerRouting { get; set; }
 
     // Unsaved editor state, kept when switching between profiles.
     public string? DraftText { get; set; }
     public bool? DraftSplit { get; set; }
+    public bool? DraftServerRouting { get; set; }
     public string? DraftName { get; set; }
 
     public bool IsNew => !Persisted;

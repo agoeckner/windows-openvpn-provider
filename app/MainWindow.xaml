@@ -55,9 +55,14 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBox x:Name="NameBox" Header="Name" TextChanged="Editor_Changed" AutomationProperties.AutomationId="NameBox" />
-                <ToggleSwitch x:Name="SplitToggle" Grid.Column="1" Header="Split tunneling" OnContent="Only the server's routes"
-                              OffContent="All traffic through the VPN" Toggled="Editor_Changed"
-                              AutomationProperties.AutomationId="SplitToggle" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="16">
+                    <ToggleSwitch x:Name="ServerRoutingToggle" Header="Use server default" OnContent="The server decides"
+                                  OffContent="Set manually" Toggled="ServerRouting_Toggled"
+                                  AutomationProperties.AutomationId="ServerRoutingToggle" />
+                    <ToggleSwitch x:Name="SplitToggle" Header="Split tunneling" OnContent="Only the server's routes"
+                                  OffContent="All traffic through the VPN" Toggled="Editor_Changed"
+                                  AutomationProperties.AutomationId="SplitToggle" />
+                </StackPanel>
             </Grid>
 
             <TextBlock x:Name="ConnectionText" Grid.Row="1" Style="{StaticResource BodyStrongTextBlockStyle}"

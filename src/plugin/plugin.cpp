@@ -7,8 +7,10 @@
 //    flush every kFlushEvery buffers and on pool exhaustion.
 //  * Encapsulate re-appends every consumed buffer to its input list, returning it to the pool.
 //  * Connect gives up after ~60 s, well before the platform kills the host (~95 s).
-//  * Routing follows the profile's SplitTunneling flag: redirect-gateway is never turned into
-//    routes (with force tunnel, Windows routes everything itself).
+//  * Routing follows the profile's SplitTunneling flag: redirect-gateway is not turned into
+//    routes (with force tunnel, Windows routes everything itself), unless the profile says
+//    <Routing>server</Routing> ("use server default"). Then the app stores it as split tunnel and
+//    a pushed redirect-gateway becomes the 0.0.0.0/1 + 128.0.0.0/1 pair (FINDINGS g).
 
 #include "config_xml.hpp"
 #include "diag.hpp"
@@ -151,7 +153,8 @@ bool same_settings(const TunSettings &a, const TunSettings &b)
     };
     return a.ipv4 == b.ipv4 && a.ipv4_prefix == b.ipv4_prefix && a.ipv6 == b.ipv6 && a.ipv6_prefix == b.ipv6_prefix &&
            routes_eq(a.include_routes, b.include_routes) && routes_eq(a.exclude_routes, b.exclude_routes) && a.dns_servers == b.dns_servers &&
-           a.split_dns_domains == b.split_dns_domains && a.search_domains == b.search_domains;
+           a.split_dns_domains == b.split_dns_domains && a.search_domains == b.search_domains &&
+           a.redirect_gateway_ipv4 == b.redirect_gateway_ipv4 && a.redirect_gateway_ipv6 == b.redirect_gateway_ipv6;
 }
 
 std::string friendly_error(const std::string &err)
@@ -170,8 +173,8 @@ std::string friendly_error(const std::string &err)
 class Connection : public ChannelPort, public std::enable_shared_from_this<Connection>
 {
   public:
-    Connection(VpnChannel channel, bool tcp)
-        : channel_(std::move(channel)), tcp_(tcp)
+    Connection(VpnChannel channel, bool tcp, bool server_routing)
+        : channel_(std::move(channel)), tcp_(tcp), server_routing_(server_routing)
     {
     }
 
@@ -466,6 +469,34 @@ class Connection : public ChannelPort, public std::enable_shared_from_this<Conne
             const bool s6 = server_ip_.find(':') != std::string::npos;
             (s6 ? exc6 : exc4).Append(VpnRoute(host(server_ip_), static_cast<uint8_t>(s6 ? 128 : 32)));
         }
+        if (server_routing_)
+        {
+            // "Use server default": the profile is stored as split tunnel, so a redirect-gateway
+            // becomes routes that beat the physical default route. The server itself is already
+            // excluded above. An IPv4-only tunnel also takes IPv6 (into the placeholder, where
+            // Encapsulate drops it), as force tunnel does, so IPv6 can't bypass it.
+            const bool all4 = ts.redirect_gateway_ipv4;
+            const bool all6 = ts.redirect_gateway_ipv6 || (ts.redirect_gateway_ipv4 && drop_ipv6_);
+            if (all4)
+            {
+                inc4.Append(VpnRoute(host("0.0.0.0"), 1));
+                inc4.Append(VpnRoute(host("128.0.0.0"), 1));
+            }
+            if (all6)
+            {
+                inc6.Append(VpnRoute(host("::"), 1));
+                inc6.Append(VpnRoute(host("8000::"), 1));
+            }
+            diag::log(std::string("routing follows the server: ") + (all4 || all6 ? "redirect-gateway" : "pushed routes only") +
+                      (all4 ? " ipv4" : "") + (all6 ? " ipv6" : ""));
+        }
+        else if (ts.redirect_gateway_ipv4 || ts.redirect_gateway_ipv6)
+        {
+            diag::log("server requested redirect-gateway; routing follows the profile's split-tunneling setting");
+            notes += "note: The server asked to route all traffic through the VPN. If this profile uses split tunneling, "
+                     "only the server's routes go through the VPN. Turn on \"Use server default\" to follow the server.\n";
+        }
+
         // Only set the lists that have entries.
         if (inc4.Size())
             routes.Ipv4InclusionRoutes(inc4);
@@ -476,18 +507,11 @@ class Connection : public ChannelPort, public std::enable_shared_from_this<Conne
         if (exc6.Size())
             routes.Ipv6ExclusionRoutes(exc6);
 
-        if (ts.redirect_gateway_ipv4 || ts.redirect_gateway_ipv6)
-        {
-            diag::log("server requested redirect-gateway; ignored: routing follows the profile's split-tunneling setting");
-            notes += "note: The server asked to route all traffic through the VPN. Routing follows this profile's "
-                     "split tunneling setting instead.\n";
-        }
-
         // DNS, as openvpn3's own Windows client does it (tun/win/client/tunsetup.hpp): pushed domains
         // are split DNS, unless the server redirects the gateway for that address family, or
         // pushed no domains; then the VPN's DNS servers answer all names ("."). Domain entries are
         // kept alongside "." because the platform also uses them as the DNS suffix search list.
-        // DNS follows the server's redirect-gateway; routing still follows the profile's flag.
+        // DNS always follows the server's redirect-gateway, whatever the routing mode.
         VpnNamespaceAssignment ns;
         auto ns_list = single_threaded_vector<VpnNamespaceInfo>();
         if (!ts.dns_servers.empty())
@@ -602,6 +626,7 @@ class Connection : public ChannelPort, public std::enable_shared_from_this<Conne
 
     VpnChannel channel_;
     const bool tcp_;
+    const bool server_routing_; // <Routing>server</Routing>: follow the server's redirect-gateway
     DatagramSocket udp_socket_{nullptr};
     StreamSocket tcp_socket_{nullptr};
     event_token msg_token_{};
@@ -695,7 +720,8 @@ struct VpnPlugin : implements<VpnPlugin, IVpnPlugIn>
                 diag::log("platform reconnect over TCP: waiting " + std::to_string(kTcpReconnectDelay.count()) + " s first");
                 std::this_thread::sleep_for(kTcpReconnectDelay);
             }
-            conn = std::make_shared<Connection>(channel, info.proto == Proto::Tcp);
+            diag::log(std::string("routing mode: ") + (ex.server_routing ? "server default" : "profile split-tunneling setting"));
+            conn = std::make_shared<Connection>(channel, info.proto == Proto::Tcp, ex.server_routing);
             conn->session = std::make_unique<Session>(*conn, sc);
             conn->open(hosts.GetAt(0), info.remote_port);
             put(conn);

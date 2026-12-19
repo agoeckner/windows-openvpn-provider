@@ -63,11 +63,10 @@ The Start menu now has **VPN Plugin for OpenVPN**.
 2. Select **Add from .ovpn file…** and choose your profile.
 3. Review the profile:
    - **Name**: how the connection appears in Windows. The file name is used by default.
-   - **Split tunneling**:
+   - **Use server default** (on for new profiles): the server decides. If it pushes `redirect-gateway`, all traffic goes through the VPN; otherwise only the networks it pushes do.
+   - **Split tunneling** (used only when **Use server default** is off; full tunnel by default):
      - **On** ("Only the server's routes"): only traffic for the networks the server pushes goes through the VPN. Everything else uses your normal connection.
      - **Off** ("All traffic through the VPN"): all traffic goes through the VPN.
-
-     The app turns split tunneling off by default when the profile itself contains `redirect-gateway`, and on otherwise. Check it and adjust the toggle if desired before saving.
    - **OpenVPN configuration**: the profile text. You can edit it here.
 4. Select **Save**. The app checks the configuration first and explains any problem.
 
@@ -98,13 +97,14 @@ Disconnect before you rename a profile.
 
 ## How routing and DNS behave
 
-- **The split-tunneling switch decides routing**, not the server. If the server pushes `redirect-gateway` while split tunneling is on, the plug-in ignores it and the app shows a note after you connect. Turn split tunneling off to send all traffic through the VPN.
+- With **Use server default** on, the server decides: a pushed `redirect-gateway` sends all traffic through the VPN (the plug-in adds `0.0.0.0/1` + `128.0.0.0/1`, and `::/1` + `8000::/1` for IPv6, with the server itself kept outside). Without `redirect-gateway`, it works like split tunneling below. Windows Settings shows these profiles as split tunnel; that is expected.
+- With **Use server default** off, **the split-tunneling switch decides routing**, not the server. If the server pushes `redirect-gateway` while split tunneling is on, the plug-in ignores it and the app shows a note after you connect.
 - With split tunneling **on**, only these networks go through the VPN:
   - routes the server pushes (`route`, `route-ipv6`);
   - `route` / `route-ipv6` lines in your own profile. Add these if the server only pushes `redirect-gateway` but you want split tunneling. For example, `route 10.0.0.0 255.0.0.0`.
 
   A `route … net_gateway` line excludes that network from the VPN.
-- If the server gives you no IPv6 address, the plug-in blocks IPv6 traffic in full-tunnel mode, so IPv6 can't bypass the VPN. Sites with both IPv4 and IPv6 addresses then use IPv4.
+- If the server gives you no IPv6 address, the plug-in blocks IPv6 traffic in full-tunnel mode (and when the server's `redirect-gateway` applies), so IPv6 can't bypass the VPN. Sites with both IPv4 and IPv6 addresses then use IPv4.
 - **DNS follows the server**, like the official OpenVPN client does:
   - If the server pushes `redirect-gateway`, its DNS servers answer all names.
   - Otherwise they answer only names in the pushed `DOMAIN`s.
@@ -185,6 +185,7 @@ With **Developer Mode** turned on, you can skip packaging and signing. This scri
 ```powershell
 tools\Register-Dev.ps1 -OvpnFile C:\path\client.ovpn -ProfileName MyVpn            # split tunnel
 tools\Register-Dev.ps1 -OvpnFile C:\path\client.ovpn -ProfileName MyVpn -ForceTunnel
+tools\Register-Dev.ps1 -OvpnFile C:\path\client.ovpn -ProfileName MyVpn -ServerRouting # use server default
 ```
 
 The development registration and the signed package have the same identity. Remove one before installing the other.

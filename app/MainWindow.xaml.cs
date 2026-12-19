@@ -107,6 +107,7 @@ public sealed partial class MainWindow : Window
         _current.DraftName = NameBox.Text;
         _current.DraftText = EditorText;
         _current.DraftSplit = SplitToggle.IsOn;
+        _current.DraftServerRouting = ServerRoutingToggle.IsOn;
     }
 
     private void ShowCurrent()
@@ -126,6 +127,8 @@ public sealed partial class MainWindow : Window
         NameBox.Text = _current.DraftName ?? _current.SavedName;
         ConfigBox.Text = _current.DraftText ?? _current.SavedText;
         SplitToggle.IsOn = _current.DraftSplit ?? _current.SavedSplit;
+        ServerRoutingToggle.IsOn = _current.DraftServerRouting ?? _current.SavedServerRouting;
+        SplitToggle.IsEnabled = !ServerRoutingToggle.IsOn;
         _loadingEditor = false;
 
         EmptyText.Visibility = Visibility.Collapsed;
@@ -149,7 +152,12 @@ public sealed partial class MainWindow : Window
             }
             item.SavedSplit = stored.SplitTunneling;
             // Tolerates the <ConnectionDetails> element the platform injects (FINDINGS).
-            var (state, text) = Native.Extract(stored.CustomConfiguration);
+            var (state, text, serverRouting) = Native.Extract(stored.CustomConfiguration);
+            item.SavedServerRouting = serverRouting;
+            // With server routing Windows always stores split tunneling on; that isn't a choice
+            // the user made, so the manual setting starts at full tunnel if they switch to it.
+            if (serverRouting)
+                item.SavedSplit = false;
             switch (state)
             {
                 case Native.ExtractState.Ok:
@@ -192,7 +200,14 @@ public sealed partial class MainWindow : Window
         (_current.IsNew ||
          NameBox.Text.Trim() != _current.SavedName ||
          EditorText != _current.SavedText ||
-         SplitToggle.IsOn != _current.SavedSplit);
+         ServerRoutingToggle.IsOn != _current.SavedServerRouting ||
+         (!ServerRoutingToggle.IsOn && SplitToggle.IsOn != _current.SavedSplit));
+
+    private void ServerRouting_Toggled(object sender, RoutedEventArgs e)
+    {
+        SplitToggle.IsEnabled = !ServerRoutingToggle.IsOn;
+        Editor_Changed(sender, e);
+    }
 
     // TextChanged arrives asynchronously after programmatic changes, so this only recomputes
     // state from current values (WireGuard report: async TextChanged made profiles look dirty).
@@ -260,11 +275,13 @@ public sealed partial class MainWindow : Window
                 Name = name,
                 StatusText = "Not saved",
                 Loaded = true,
-                SavedSplit = true,
+                SavedSplit = false,
                 DraftName = name,
                 DraftText = text,
-                // A client-side redirect-gateway suggests a full tunnel; the user decides.
-                DraftSplit = !check.RedirectGateway,
+                // New profiles follow the server; if the user sets routing manually, the
+                // default is full tunnel, so nothing leaks unless they choose split.
+                DraftServerRouting = true,
+                DraftSplit = false,
             };
             _items.Add(item);
             ProfileList.SelectedItem = item;
@@ -315,7 +332,11 @@ public sealed partial class MainWindow : Window
             return false;
         var name = NameBox.Text.Trim();
         var text = EditorText;
-        var split = SplitToggle.IsOn;
+        var serverRouting = ServerRoutingToggle.IsOn;
+        var manualSplit = SplitToggle.IsOn;
+        // Server routing needs Windows' split tunneling on: the plug-in then adds the routes for
+        // a pushed redirect-gateway itself. With force tunnel Windows would route everything.
+        var split = serverRouting || manualSplit;
 
         if (name.Length == 0)
         {
@@ -343,7 +364,7 @@ public sealed partial class MainWindow : Window
         SetBusy(true);
         try
         {
-            var xml = Native.Wrap(text);
+            var xml = Native.Wrap(text, serverRouting);
             var server = check.RemoteHost; // a bare host: a URI breaks the plug-in (WireGuard report)
             var pfn = VpnAgent.PackageFamilyName;
             var oldName = item.SavedName;
@@ -366,12 +387,14 @@ public sealed partial class MainWindow : Window
             item.Persisted = true;
             item.SavedName = name;
             item.SavedText = text;
-            item.SavedSplit = split;
+            item.SavedSplit = manualSplit;
+            item.SavedServerRouting = serverRouting;
             item.Name = name;
             item.LoadWarning = null;
             item.DraftName = null;
             item.DraftText = null;
             item.DraftSplit = null;
+            item.DraftServerRouting = null;
             ShowInfo(InfoBarSeverity.Success, "Saved.");
         }
         catch (Exception ex)

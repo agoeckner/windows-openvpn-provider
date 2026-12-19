@@ -42,7 +42,9 @@ Extracted extract(const std::string &xml)
     bool seen_root = false;
     bool root_closed = false;
     std::string root_name;
+    std::string child_name; // the open element directly under the root
     std::string profile;
+    std::string routing;
     size_t i = 0;
     const size_t n = xml.size();
 
@@ -60,6 +62,8 @@ Extracted extract(const std::string &xml)
             // Character data outside CDATA. Only whitespace is meaningful-free here.
             if (depth == 0 && !std::isspace(static_cast<unsigned char>(xml[i])))
                 return invalid("text outside the root element");
+            if (depth == 2 && child_name == kRoutingElement)
+                routing += xml[i];
             ++i;
             continue;
         }
@@ -71,6 +75,8 @@ Extracted extract(const std::string &xml)
                 return invalid("unterminated CDATA section");
             if (depth == 1)
                 profile.append(xml, start, end - start);
+            else if (depth == 2 && child_name == kRoutingElement)
+                routing.append(xml, start, end - start);
             i = end + 3;
             continue;
         }
@@ -98,6 +104,8 @@ Extracted extract(const std::string &xml)
             if (depth == 0)
                 return invalid("unbalanced end tag");
             --depth;
+            if (depth == 1)
+                child_name.clear();
             if (depth == 0)
             {
                 if (read_name(xml, i + 2) != root_name)
@@ -109,6 +117,8 @@ Extracted extract(const std::string &xml)
         {
             const bool self_closing = xml[close - 1] == '/';
             const std::string name = read_name(xml, i + 1);
+            if (depth == 1 && !self_closing)
+                child_name = name;
             if (depth == 0)
             {
                 if (seen_root)
@@ -128,6 +138,7 @@ Extracted extract(const std::string &xml)
         return invalid("incomplete XML");
     if (root_name != kRootElement)
         return invalid("root element is <" + root_name + ">, expected <" + kRootElement + ">");
+    r.server_routing = trim(routing) == kRoutingServer;
     if (trim(profile).empty())
         return r; // Missing: placeholder such as <OpenVPN/>
     r.state = State::Ok;
@@ -135,9 +146,12 @@ Extracted extract(const std::string &xml)
     return r;
 }
 
-std::string wrap(const std::string &profile)
+std::string wrap(const std::string &profile, bool server_routing)
 {
-    std::string out = std::string("<") + kRootElement + "><![CDATA[";
+    std::string out = std::string("<") + kRootElement + ">";
+    if (server_routing)
+        out += std::string("<") + kRoutingElement + ">" + kRoutingServer + "</" + kRoutingElement + ">";
+    out += "<![CDATA[";
     size_t pos = 0;
     while (true)
     {

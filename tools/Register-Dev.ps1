@@ -6,12 +6,16 @@
   tools\Register-Dev.ps1 -OvpnFile C:\path\client.ovpn -ProfileName OvpnTest
 .PARAMETER ForceTunnel
   Create the profile with SplitTunneling off (all traffic through the VPN). Default: split.
+.PARAMETER ServerRouting
+  "Use server default": routing follows the server's redirect-gateway (stored as split tunnel
+  plus <Routing>server</Routing>). Overrides -ForceTunnel.
 #>
 param(
     [string]$OvpnFile,
     [string]$ProfileName = 'OvpnTest',
     [string]$ServerAddress, # default: host of the first "remote" line
     [switch]$ForceTunnel,
+    [switch]$ServerRouting,
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
     [switch]$NoBuild,
     [switch]$ProfileOnly
@@ -53,13 +57,15 @@ if ($OvpnFile) {
         $ServerAddress = $m.Groups[1].Value
     }
     # Same envelope as src/common/config_xml.cpp: CDATA, with "]]>" split across sections.
-    $cfg = '<OpenVPN><![CDATA[' + $ovpn.Replace(']]>', ']]]]><![CDATA[>') + ']]></OpenVPN>'
+    $routing = if ($ServerRouting) { '<Routing>server</Routing>' } else { '' }
+    $cfg = '<OpenVPN>' + $routing + '<![CDATA[' + $ovpn.Replace(']]>', ']]]]><![CDATA[>') + ']]></OpenVPN>'
+    if ($ServerRouting) { $ForceTunnel = $false }
     if (Get-VpnConnection -Name $ProfileName -ErrorAction SilentlyContinue) {
         rasdial $ProfileName /disconnect | Out-Null
         Remove-VpnConnection -Name $ProfileName -Force
     }
     Add-VpnConnection -Name $ProfileName -ServerAddress $ServerAddress -PlugInApplicationID $pkg.PackageFamilyName `
         -CustomConfiguration $cfg -SplitTunneling:(-not $ForceTunnel) -RememberCredential:$false -Force
-    Write-Host "Profile '$ProfileName' -> $ServerAddress ($(if ($ForceTunnel) { 'force tunnel' } else { 'split tunnel' }))"
+    Write-Host "Profile '$ProfileName' -> $ServerAddress ($(if ($ServerRouting) { 'server default' } elseif ($ForceTunnel) { 'force tunnel' } else { 'split tunnel' }))"
     Write-Host "Log: $env:LOCALAPPDATA\Packages\$($pkg.PackageFamilyName)\LocalState\plugin.log"
 }

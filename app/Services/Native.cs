@@ -17,10 +17,10 @@ internal static partial class Native
     private static partial int CheckConfig(string profile, [Out] char[] output, int outputChars);
 
     [LibraryImport(Dll, EntryPoint = "ovpn_wrap_config", StringMarshalling = StringMarshalling.Utf16)]
-    private static partial int WrapConfig(string profile, [Out] char[] output, int outputChars);
+    private static partial int WrapConfig(string profile, int serverRouting, [Out] char[] output, int outputChars);
 
     [LibraryImport(Dll, EntryPoint = "ovpn_extract_config", StringMarshalling = StringMarshalling.Utf16)]
-    private static partial int ExtractConfig(string xml, [Out] char[] output, int outputChars);
+    private static partial int ExtractConfig(string xml, out int serverRouting, [Out] char[] output, int outputChars);
 
     private static string Text(char[] buffer)
     {
@@ -50,10 +50,12 @@ internal static partial class Native
             Get("needs_credentials") == "1", Get("profile_name"), Get("redirect_gateway") == "1");
     }
 
-    public static string Wrap(string profile)
+    /// <param name="serverRouting">True: full or split tunnel follows the server's redirect-gateway
+    /// ("use server default"); false: the profile's SplitTunneling flag decides.</param>
+    public static string Wrap(string profile, bool serverRouting)
     {
         var buffer = new char[BufferChars];
-        int rc = WrapConfig(profile, buffer, buffer.Length);
+        int rc = WrapConfig(profile, serverRouting ? 1 : 0, buffer, buffer.Length);
         if (rc != 0)
             throw new System.InvalidOperationException("The profile is too large.");
         return Text(buffer);
@@ -61,16 +63,17 @@ internal static partial class Native
 
     public enum ExtractState { Ok, Missing, Invalid }
 
-    public static (ExtractState State, string Text) Extract(string xml)
+    public static (ExtractState State, string Text, bool ServerRouting) Extract(string xml)
     {
         var buffer = new char[BufferChars];
-        int rc = ExtractConfig(xml ?? "", buffer, buffer.Length);
+        int rc = ExtractConfig(xml ?? "", out int serverRouting, buffer, buffer.Length);
+        bool server = rc >= 0 && serverRouting != 0;
         return rc switch
         {
-            0 => (ExtractState.Ok, Text(buffer)),
-            2 => (ExtractState.Missing, ""),
-            1 => (ExtractState.Invalid, Text(buffer)),
-            _ => (ExtractState.Invalid, "The stored configuration could not be read."),
+            0 => (ExtractState.Ok, Text(buffer), server),
+            2 => (ExtractState.Missing, "", server),
+            1 => (ExtractState.Invalid, Text(buffer), false),
+            _ => (ExtractState.Invalid, "The stored configuration could not be read.", false),
         };
     }
 }
