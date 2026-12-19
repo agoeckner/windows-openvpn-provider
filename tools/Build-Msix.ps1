@@ -6,7 +6,8 @@
   this script then signs with signtool from the pinned Microsoft.Windows.SDK.BuildTools package.
 
   Certificate: -CertPath/-CertPassword, or the OVPN_CERT_PFX (path) and OVPN_CERT_PASSWORD
-  environment variables (CI). Create a test certificate with tools\New-DevCertificate.ps1.
+  environment variables (CI). A PFX without a password works too: omit both password options.
+  Create a test certificate with tools\New-DevCertificate.ps1.
 .EXAMPLE
   tools\Build-Msix.ps1 -CertPath out\cert\OvpnPluginDev.pfx -CertPassword (Read-Host -AsSecureString)
 .EXAMPLE
@@ -29,8 +30,9 @@ if (-not $NoSign) {
     if (-not $CertPath) { throw 'No certificate: pass -CertPath (or set OVPN_CERT_PFX), or -NoSign.' }
     $CertPath = (Resolve-Path $CertPath).Path
     if (-not $CertPassword) {
-        if (-not $env:OVPN_CERT_PASSWORD) { throw 'No certificate password: pass -CertPassword or set OVPN_CERT_PASSWORD.' }
-        $CertPassword = ConvertTo-SecureString $env:OVPN_CERT_PASSWORD -AsPlainText -Force
+        # No password given (or a blank OVPN_CERT_PASSWORD): the PFX has none.
+        $CertPassword = if ($env:OVPN_CERT_PASSWORD) { ConvertTo-SecureString $env:OVPN_CERT_PASSWORD -AsPlainText -Force }
+                        else { [securestring]::new() }
     }
     # Check the certificate before a long build: subject must match the manifest Publisher.
     $pfx = [Security.Cryptography.X509Certificates.X509Certificate2]::new($CertPath, $CertPassword)
@@ -57,7 +59,8 @@ if (-not $NoSign) {
     if (-not $signtool) { throw "signtool.exe not found in Microsoft.Windows.SDK.BuildTools $ver" }
 
     $plain = [Net.NetworkCredential]::new('', $CertPassword).Password
-    $signArgs = @('sign', '/fd', 'SHA256', '/f', $CertPath, '/p', $plain)
+    $signArgs = @('sign', '/fd', 'SHA256', '/f', $CertPath)
+    if ($plain) { $signArgs += @('/p', $plain) } # a PFX without a password needs no /p
     if ($TimestampUrl) { $signArgs += @('/tr', $TimestampUrl, '/td', 'SHA256') }
     & $signtool.FullName @signArgs $msix.FullName | Out-Host
     if ($LASTEXITCODE) { throw 'signing failed' }
